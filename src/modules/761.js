@@ -1,0 +1,28 @@
+// yarn@1.22.22 lib/cli.js - webpack module 761
+
+"use strict";
+
+
+// Update this array if you add/rename/remove files in this directory.
+// We support Browserify by skipping automatic module discovery and requiring modules directly.
+var modules = [
+    require("./762.js"),
+    require("./771.js"),
+    require("./772.js"),
+    require("./763.js"),
+    require("./765.js"),
+    require("./764.js"),
+    require("./759.js"),
+    require("./760.js"),
+];
+
+// Put all encoding/alias/codec definitions to single object and export it. 
+for (var i = 0; i < modules.length; i++) {
+    var module = modules[i];
+    for (var enc in module)
+        if (Object.prototype.hasOwnProperty.call(module, enc))
+            exports[enc] = module[enc];
+}
+
+
+/***/ 

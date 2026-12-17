@@ -1,0 +1,32 @@
+{
+  "name": "yarn-esbuild",
+  "version": "1.22.22",
+  "private": true,
+  "description": "yarn 1.22.22 (taken from the npm registry) rebuilt with esbuild",
+  "license": "BSD-2-Clause",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "fetch": "node scripts/fetch.mjs",
+    "extract": "node --max-old-space-size=4096 scripts/extract.mjs",
+    "build": "node build.mjs",
+    "build:min": "node build.mjs --minify",
+    "build:mangle": "node build.mjs --mangle",
+    "test": "node scripts/smoke-test.mjs",
+    "test:online": "node scripts/smoke-test.mjs --online",
+    "test:url": "node scripts/test-url-shim.mjs",
+    "test:platform": "node scripts/test-platform-filter.mjs",
+    "test:otp": "node scripts/test-otp.mjs",
+    "list:deps": "node scripts/list-embedded-deps.mjs --write",
+    "verify": "node --max-old-space-size=4096 scripts/verify-modules.mjs",
+    "all": "npm run fetch && npm run extract && npm run build && npm test && npm run test:url && npm run test:platform && npm run test:otp && npm run verify"
+  },
+  "devDependencies": {
+    "acorn": "8.19.0",
+    "esbuild": "0.28.2"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  }
+}

@@ -1,0 +1,142 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # the online suite below needs the real registry; run it once a day instead of on every PR
+    - cron: '0 3 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The main gate: the full offline suite on the supported Node versions, on Linux and macOS.
+  # Node 18 and 20 are past end-of-life; they still run but do not block (experimental).
+  # `test:online` is deliberately not part of the gate - it needs the real registry.
+  test:
+    name: test (node ${{ matrix.node }}, ${{ matrix.os }})${{ matrix.experimental && ' [experimental]' || '' }}
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.experimental == true }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: [18, 20, 22, 24, 26]
+        include:
+          - node: 18
+            experimental: true
+          - node: 20
+            experimental: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run fetch
+      # extract must reproduce the committed src/ tree, and build must reproduce the committed
+      # dist/: a mismatch means the generated files are stale and need to be regenerated
+      - run: npm run extract
+      - run: npm run build
+      - if: runner.os != 'Windows'
+        run: git diff --exit-code -- src/ static/ dist/
+      - run: npm test
+      - run: npm run test:url
+      - run: npm run test:platform
+      - run: npm run test:otp
+      - run: npm run verify
+
+  # Minified builds are behaviour-gated by the smoke test. `--mangle` is included here too:
+  # verify excuses exactly its known Function.name renames (MANGLED_RENAMES in
+  # verify-modules.mjs, see README), so any OTHER exported shape change still fails.
+  minify:
+    name: minify + mangle builds, sourcemap artifact (node 22)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run fetch
+      - run: npm run extract
+      - run: node build.mjs --minify --outdir=dist-min
+      - run: node scripts/smoke-test.mjs --dist=dist-min
+      - run: npm run verify -- --minify
+      - run: node build.mjs --mangle --outdir=dist-mangle
+      - run: node scripts/smoke-test.mjs --dist=dist-mangle
+      - run: npm run verify -- --mangle
+      # --sourcemap is a debugging aid, not shipped: build it once so the flag stays tested
+      # and keep the map as an artifact for reading stack traces of the readable build
+      - run: node build.mjs --sourcemap --outdir=dist-sourcemap
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli.js.map
+          path: dist-sourcemap/lib/cli.js.map
+          if-no-files-found: error
+
+  # Alpine is musl: this is the real-world check for the libc half of the platform filter,
+  # which was previously only unit-tested against the matching rules.
+  alpine:
+    name: alpine / musl (node 22)
+    runs-on: ubuntu-latest
+    container:
+      image: node:22-alpine
+    steps:
+      - run: apk add --no-cache git tar
+      - uses: actions/checkout@v4
+      - run: npm ci
+      - run: npm run fetch
+      - run: npm run extract
+      - run: npm run build
+      - run: npm test
+      - run: npm run test:platform
+      - run: npm run test:otp
+      - run: npm run verify
+
+  # Windows is not a gate yet: yarn.cmd, the Windows branch of the DEP0190 fix in
+  # `yarn create`, and link/global behaviour on Windows are untested upstream of this job.
+  # The job exists to gather that signal without blocking everything else.
+  windows:
+    name: windows (informational, node 22)
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run fetch
+      - run: npm run extract
+      - run: npm run build
+      - run: npm run verify
+      - run: npm run test:url
+      - run: npm test
+
+  # The online suite talks to the real npm registry, so it runs on schedule/manual only
+  # (it is excluded from push/PR runs by the event condition, not by a matrix flag).
+  online:
+    name: online suite (node 22)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run fetch
+      - run: npm run extract
+      - run: npm run build
+      - run: npm run test:online
