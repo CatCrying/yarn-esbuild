@@ -33,6 +33,14 @@ jobs:
             experimental: true
           - node: 20
             experimental: true
+        exclude:
+          # macOS runners are capacity-constrained (and capped at 5 concurrent jobs for
+          # the whole account): the EOL versions are covered on ubuntu, keep macOS for the
+          # versions that are actually gated
+          - os: macos-latest
+            node: 18
+          - os: macos-latest
+            node: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
