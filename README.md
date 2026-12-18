@@ -1,5 +1,7 @@
 # yarn 1.22.22 → build ใหม่ด้วย esbuild
 
+[![CI](https://github.com/CatCrying/yarn-esbuild/actions/workflows/ci.yml/badge.svg)](https://github.com/CatCrying/yarn-esbuild/actions/workflows/ci.yml)
+
 โปรเจกต์นี้ build `yarn` (Yarn Classic 1.22.22) ใหม่ด้วย esbuild โดยใช้โค้ดจาก **npm registry เท่านั้น**
 (`npm pack yarn@1.22.22` จาก `https://registry.npmjs.org/`) ไม่มีการดึงอะไรจาก GitHub
 
@@ -221,7 +223,9 @@ legacy parser จึงยังเป็นตัวที่ใช้อยู
   `npm run test:otp` และ `npm run verify` ผ่านบน Node 18, 20, 22 และ 24 และบน Node 26.14.0
   (ชุด offline ครบ 25/25 ขั้นตอนและ 10/10 เคส บนเครื่อง Android/Termux ที่ fixture ใช้ shebang ของ node ตัวจริงแทน `/usr/bin/env`)
   ส่วน CI ใน `.github/workflows/ci.yml` รัน matrix บน Node 22/24/26 (gate) และ 18/20 (experimental เพราะ EOL) บน Linux/macOS
-  พร้อม job Alpine, minify/mangle + sourcemap artifact และ online suite แบบ nightly/manual (ยังไม่เคยรันบน GitHub จริง)
+  พร้อม job Alpine, minify/mangle + sourcemap artifact และ online suite แบบ nightly/manual
+  (รันบน GitHub Actions ครั้งแรก 18 ธ.ค. 2026 ผ่านครบทุก job ที่รัน: Alpine, Windows, macOS/Linux ทุกรุ่น และ minify/mangle;
+  online suite ถูกข้ามใน push ตามที่ออกแบบ)
   ส่วน `npm run test:online` (31 ขั้นตอน + 10 เคส) ผ่านบน Node 22 และ 24 ทั้ง build ปกติ, `--minify` และ `--mangle`
   โดยเทียบ exit code, stdout, stderr, `yarn.lock`, `package.json` และโครงไฟล์ใน `node_modules` กับของต้นฉบับ
 - `npm run verify`: โหลดครบ 1,008 โมดูลโดยไม่มี error และรูปร่าง exports ตรงกัน 1,008/1,008 (ปกติและ `--minify`; โมดูล 438 ตั้งใจให้ไม่มีฟิลด์ `packageManager`;
@@ -243,7 +247,7 @@ legacy parser จึงยังเป็นตัวที่ใช้อยู
   Node 22/24/26 เป็น gate ส่วน 18/20 ยังรันแต่เป็น experimental (`continue-on-error`) เพราะหมดอายุแล้ว
   พร้อม Alpine (musl), minify/mangle build, sourcemap artifact และ online suite แบบ nightly/manual
   แต่ฝั่ง Windows (`yarn.cmd`, สาขา Windows ของ patch DEP0190 ใน `yarn create`) อยู่ใน CI แบบ informational
-  ยังไม่ใช่ gate ที่ผ่านแล้ว และ Node ต่ำกว่า 18 ยังไม่ได้ทดสอบ
+  (ผ่านแล้วใน run แรก ๆ ที่รันจริง แต่ยัง `continue-on-error` ไม่ใช่ gate) และ Node ต่ำกว่า 18 ยังไม่ได้ทดสอบ
   (`target` ตั้งเป็น `node12` ใน `build.mjs` ปรับได้, `engines` ใน `dist/package.json` ตามค่านั้น
   ส่วน `engines` ของโปรเจกต์คือ `>=18` เพราะโค้ดยังรันได้บน 18/20 แม้ CI จะไม่ gate)
 - แพ็กเกจผลลัพธ์ยังใช้ชื่อและเวอร์ชัน `yarn@1.22.22` (และ `yarn --version` รายงาน 1.22.22 จาก manifest ที่ฝังใน bundle
