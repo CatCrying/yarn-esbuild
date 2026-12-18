@@ -165,7 +165,7 @@ jobs:
       - name: Fail unless every gating job succeeded
         run: |
           echo '${{ toJSON(needs) }}'
-          failed=$(echo '${{ join(needs.*.result, " ") }}' | tr ' ' '\n' | grep -vE '^(success|skipped)?$' | wc -l)
+          failed=$(echo "${{ join(needs.*.result, ' ') }}" | tr ' ' '\n' | grep -vE '^(success|skipped)?$' | wc -l)
           if [ "$failed" -ne 0 ]; then
             echo "a gating job did not succeed: ${{ join(needs.*.result, ' ') }}"
             exit 1
