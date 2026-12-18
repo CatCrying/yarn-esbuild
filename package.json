@@ -23,7 +23,7 @@
     "all": "npm run fetch && npm run extract && npm run build && npm test && npm run test:url && npm run test:platform && npm run test:otp && npm run verify"
   },
   "devDependencies": {
-    "acorn": "8.19.0",
+    "acorn": "8.19.2",
     "esbuild": "0.28.2"
   },
   "allowScripts": {
