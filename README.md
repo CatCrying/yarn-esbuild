@@ -229,7 +229,8 @@ legacy parser จึงยังเป็นตัวที่ใช้อยู
   พร้อม job Alpine, minify/mangle + sourcemap artifact และ online suite แบบ nightly/manual
   (รันบน GitHub Actions ครั้งแรก 18 ธ.ค. 2026 ผ่านครบทุก job ที่รัน: Alpine, Windows, macOS/Linux ทุกรุ่น และ minify/mangle;
   online suite ถูกข้ามใน push ตามที่ออกแบบ)
-  ส่วน `npm run test:online` (31 ขั้นตอน + 10 เคส) ผ่านบน Node 22 และ 24 ทั้ง build ปกติ, `--minify` และ `--mangle`
+  ส่วน `npm run test:online` (31 ขั้นตอน + 11 เคส; 30 ขั้นตอนบนเครื่องที่ไม่มี `/usr/bin/env` เพราะขั้น `create vite` ถูกข้าม)
+  ผ่านบน Node 22 และ 24 ทั้ง build ปกติ, `--minify` และ `--mangle`
   โดยเทียบ exit code, stdout, stderr, `yarn.lock`, `package.json` และโครงไฟล์ใน `node_modules` กับของต้นฉบับ
 - `npm run verify`: โหลดครบ 1,008 โมดูลโดยไม่มี error และรูปร่าง exports ตรงกัน 1,008/1,008 (ปกติและ `--minify`; โมดูล 438 ตั้งใจให้ไม่มีฟิลด์ `packageManager`;
   โมดูลของคำสั่งที่ตัดออก 7 ตัวไม่ถูก emit จึงไม่อยู่ในจำนวนนี้)
