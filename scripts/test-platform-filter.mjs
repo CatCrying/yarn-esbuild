@@ -220,7 +220,7 @@ async function scenario(name, body) {
   report.push({ name, bad: bad.length });
 }
 
-console.log(`this machine: ${HOST.os} ${HOST.cpu}${HOST.libc ? ' ' + HOST.libc : ''}   (${OPTIONAL.length} optional packages in the fixture, ${byAll.length} of them fit)\n`);
+console.log(`this machine: ${HOST.os} ${HOST.cpu}${HOST.libc ? ' ' + HOST.libc : ''}   (${OPTIONAL.length} optional packages in the fixture, ${byAllLinked.length} of them fit)\n`);
 
 let lockfile; // produced by the first scenario, used by the others
 
@@ -239,7 +239,7 @@ await scenario('fresh install, no lockfile', async (check) => {
   check(`rebuilt downloads only what fits (${withBundler(byAllLinked).length})`, same(rebuilt.tarballs, withBundler(byAllLinked)), `got ${show(rebuilt.tarballs)}, expected ${show(withBundler(byAllLinked))}`);
   check('original links what fits os and cpu', same(original.tree, withBundler(byOsCpu)), `got ${show(original.tree)}`);
   check('rebuilt links what fits os, cpu and libc', same(rebuilt.tree, withBundler(byAllLinked)), `got ${show(rebuilt.tree)}, expected ${show(withBundler(byAllLinked))}`);
-  const skipped = OPTIONAL.length - byAll.length;
+  const skipped = OPTIONAL.length - byAllLinked.length;
   check(`rebuilt says what it skipped (${skipped})`, skipped === 0 ? !/Skipped downloading/.test(rebuilt.stdout) : new RegExp(`Skipped downloading ${skipped} optional package`).test(rebuilt.stdout), rebuilt.stdout.split('\n').filter((l) => /Skipped/.test(l)).join(' | '));
   check('original says nothing about it', !/Skipped downloading/.test(original.stdout));
   // The packument already says os and cpu, so the registry is only asked about what the packument cannot tell:
