@@ -1,0 +1,21 @@
+version: 2
+
+updates:
+  # keep the action versions in .github/workflows/ci.yml current: an outdated major is
+  # what produced the "Node.js 20 is deprecated" annotation on the runners
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns:
+          - '*'
+
+  # esbuild and acorn are pinned exactly on purpose (the build output depends on the
+  # esbuild version), so this only opens PRs - reviewing and updating is a manual decision
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2

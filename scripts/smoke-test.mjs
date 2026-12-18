@@ -266,8 +266,15 @@ if (online) {
     { name: '[online] list --depth=0', args: ['list', '--depth=0'] },
     { name: '[online] why left-pad', args: ['why', 'left-pad'] },
     { name: '[online] audit', args: ['audit'] },
-    { name: '[online] create vite -- --help (spawns with shell: true)', args: ['create', 'vite', '--', '--help'] },
   );
+  // create-vite comes from the registry with a "#!/usr/bin/env node" shebang. On a system
+  // without /usr/bin/env (Termux/Android) neither build can start it, and the only difference
+  // would be the error text (the original spawns through a shell) - not what this step is for.
+  if (process.platform === 'win32' || fs.existsSync('/usr/bin/env')) {
+    steps.push({ name: '[online] create vite -- --help (spawns with shell: true)', args: ['create', 'vite', '--', '--help'] });
+  } else {
+    console.log('note: skipping "[online] create vite -- --help": no /usr/bin/env, the downloaded bin cannot start here');
+  }
 }
 
 /* ----------------------------------------------------------------------- main */

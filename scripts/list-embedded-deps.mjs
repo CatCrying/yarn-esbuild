@@ -23,6 +23,12 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MODULES = path.join(ROOT, 'src', 'modules');
 const OUTPUT = path.join(ROOT, 'EMBEDDED-DEPENDENCIES.md');
 
+// Advisories that concern code inside the bundle, kept here so the generated file is the one
+// place to look. Add a row when one is found: { package, advisory, decision }.
+const ADVISORIES = [
+  // { package: 'tough-cookie', advisory: 'GHSA-xxxx-xxxx-xxxx', decision: 'only reachable from ..., left as is' },
+];
+
 const found = [];
 for (const file of fs.readdirSync(MODULES)) {
   if (!/^\d+\.json$/.test(file)) continue;
@@ -50,6 +56,12 @@ const lines = [
   '| package | version | webpack module |',
   '| --- | --- | --- |',
   ...found.map((d) => `| ${d.name} | ${d.version} | ${d.module} |`),
+  '',
+  '## Known advisories',
+  '',
+  ...(ADVISORIES.length
+    ? ['| package | advisory | decision |', '| --- | --- | --- |', ...ADVISORIES.map((a) => `| ${a.package} | ${a.advisory} | ${a.decision} |`)]
+    : ['None recorded yet. Add a row to `ADVISORIES` in `scripts/list-embedded-deps.mjs` when one is found.']),
   '',
   '## Everything else',
   '',

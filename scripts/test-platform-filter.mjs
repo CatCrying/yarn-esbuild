@@ -236,7 +236,7 @@ await scenario('fresh install, no lockfile', async (check) => {
   check('both exit 0', original.status === 0 && rebuilt.status === 0, `original ${original.status}, rebuilt ${rebuilt.status}\n${rebuilt.stderr.slice(-400)}`);
   check('same yarn.lock', original.lock === rebuilt.lock);
   check(`original downloads all ${ALL_TARBALLS} packages`, original.tarballs.length === ALL_TARBALLS, `got ${original.tarballs.length}`);
-  check(`rebuilt downloads only what fits (${withBundler(byAll).length})`, same(rebuilt.tarballs, withBundler(byAll)), `got ${show(rebuilt.tarballs)}, expected ${show(withBundler(byAll))}`);
+  check(`rebuilt downloads only what fits (${withBundler(byAllLinked).length})`, same(rebuilt.tarballs, withBundler(byAllLinked)), `got ${show(rebuilt.tarballs)}, expected ${show(withBundler(byAllLinked))}`);
   check('original links what fits os and cpu', same(original.tree, withBundler(byOsCpu)), `got ${show(original.tree)}`);
   check('rebuilt links what fits os, cpu and libc', same(rebuilt.tree, withBundler(byAllLinked)), `got ${show(rebuilt.tree)}, expected ${show(withBundler(byAllLinked))}`);
   const skipped = OPTIONAL.length - byAll.length;
@@ -272,7 +272,7 @@ await scenario('lockfile, cold cache (the lockfile has no os/cpu)', async (check
   check('both exit 0', original.status === 0 && rebuilt.status === 0, `${original.status} / ${rebuilt.status}\n${rebuilt.stderr.slice(-400)}`);
   check('yarn.lock untouched by both', original.lock === lockfile && rebuilt.lock === lockfile);
   check(`original downloads all ${ALL_TARBALLS}`, original.tarballs.length === ALL_TARBALLS);
-  check('rebuilt downloads only what fits', same(rebuilt.tarballs, withBundler(byAll)), `got ${show(rebuilt.tarballs)}`);
+  check('rebuilt downloads only what fits', same(rebuilt.tarballs, withBundler(byAllLinked)), `got ${show(rebuilt.tarballs)}`);
   check(`rebuilt asks one small document per optional package (${OPTIONAL.length})`, same(rebuilt.versionDocs, [...OPTIONAL].sort()), `got ${rebuilt.versionDocs.length}`);
   check('rebuilt links what fits os, cpu and libc', same(rebuilt.tree, withBundler(byAllLinked)), `got ${show(rebuilt.tree)}, expected ${show(withBundler(byAllLinked))}`);
 });
@@ -404,6 +404,40 @@ await scenario('unit: matching rules of the filter', async (check) => {
   check('libcIncompatible: an unknown libc name is left alone', filter.libcIncompatible(['gnu'], config) === false);
   check('libcIncompatible: off with --ignore-platform', filter.libcIncompatible(['nonexistent'], { ...config, ignorePlatform: true }) === false);
   check('libcIncompatible: off with platform-filter false', filter.libcIncompatible(['nonexistent'], { ...config, getOption: () => 'false' }) === false);
+
+  // a package below a skipped parent is not downloaded - but only when EVERY parent is skipped
+  const manifest = (name, fields, dependencies = []) => ({
+    name,
+    version: '1.0.0',
+    ...fields,
+    _reference: {
+      name,
+      version: '1.0.0',
+      optional: true,
+      remote: { type: 'tarball', registry: 'npm', integrity: 'sha512-x', resolved: `https://reg.example/${name}.tgz` },
+      patterns: [`${name}@1.0.0`],
+      dependencies,
+    },
+  });
+  const selectConfig = {
+    cacheFolder: path.join(os.tmpdir(), `yarn-platform-unit-${process.pid}`),
+    reporter: { info() {}, verbose() {} },
+    offline: true,
+    ignorePlatform: false,
+    networkConcurrency: 1,
+    getOption: () => undefined,
+    getOfflineMirrorPath: () => null,
+  };
+  const names = (list) => list.map((m) => m.name).sort();
+  const wrongOs = manifest('parent-aix', { os: ['aix'] }, ['child@1.0.0']);
+  const child = manifest('child');
+  const selected = await filter.selectManifestsToFetch([wrongOs, child], selectConfig);
+  check('a child of a skipped parent is skipped too', same(names(selected), []), names(selected).join(', '));
+  const sharedChild = manifest('shared');
+  const keptParent = manifest('parent-anywhere', {}, ['shared@1.0.0']);
+  const skippedParent = manifest('parent-aix2', { os: ['aix'] }, ['shared@1.0.0']);
+  const selectedShared = await filter.selectManifestsToFetch([keptParent, skippedParent, sharedChild], selectConfig);
+  check('a child shared with a kept parent is kept', names(selectedShared).includes('shared'), names(selectedShared).join(', '));
 });
 
 /* ---------------------------------------------------------------------------- end */

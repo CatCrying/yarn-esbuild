@@ -248,7 +248,7 @@ async function select(manifests, config) {
   const judge = (candidate) => {
     const dimension = firstMismatch(candidate.known, platform);
     if (dimension) {
-      skipped.set(candidate.manifest, `${dimension} ${JSON.stringify(candidate.known[dimension])}`);
+      skipped.set(candidate.manifest, `${dimension} ${JSON.stringify(candidate.known[dimension])} does not match this machine`);
       return true;
     }
     return false;
@@ -283,6 +283,57 @@ async function select(manifests, config) {
     });
   }
 
+  // A package below a skipped parent is never linked either (yarn only installs the optional
+  // dependencies of packages it keeps), so do not download it. Parent links are pattern strings
+  // (PackageReference.dependencies) resolved through the patterns of the manifests. Only skip
+  // when EVERY parent is skipped: a package shared with a kept parent is still needed. When a
+  // pattern cannot be resolved to a known reference nothing is skipped (no guessing).
+  const refs = [];
+  const seenRefs = new Set();
+  for (const manifest of manifests) {
+    const ref = manifest && manifest._reference;
+    if (!ref || seenRefs.has(ref)) continue;
+    seenRefs.add(ref);
+    refs.push(ref);
+  }
+  const manifestByRef = new Map();
+  for (const manifest of manifests) {
+    const ref = manifest && manifest._reference;
+    if (ref && !manifestByRef.has(ref)) manifestByRef.set(ref, manifest);
+  }
+  const refByPattern = new Map();
+  for (const ref of refs) for (const pattern of ref.patterns || []) refByPattern.set(pattern, ref);
+  const parentsOf = new Map(); // ref -> Set of refs that depend on it
+  for (const ref of refs) {
+    for (const pattern of ref.dependencies || []) {
+      const child = refByPattern.get(pattern);
+      if (!child) continue;
+      if (!parentsOf.has(child)) parentsOf.set(child, new Set());
+      parentsOf.get(child).add(ref);
+    }
+  }
+  const skippedRefs = new Set([...skipped.keys()].map((manifest) => manifest._reference));
+  let propagated = true;
+  while (propagated) {
+    propagated = false;
+    for (const ref of refs) {
+      if (skippedRefs.has(ref) || !isSkippable(ref)) continue; // required packages are never skipped
+      const parents = parentsOf.get(ref);
+      if (!parents || parents.size === 0) continue;
+      let everyParentSkipped = true;
+      for (const parent of parents) {
+        if (!skippedRefs.has(parent)) {
+          everyParentSkipped = false;
+          break;
+        }
+      }
+      if (!everyParentSkipped) continue;
+      skippedRefs.add(ref);
+      skipped.set(manifestByRef.get(ref), 'its parent is skipped');
+      propagated = true;
+    }
+  }
+
   if (learned && Object.keys(learned).length > 0) saveCache(config, learned);
   if (skipped.size === 0) return manifests;
 
@@ -292,7 +343,7 @@ async function select(manifests, config) {
     // the same flags the compatibility check sets for an optional package that does not fit
     ref.ignore = true;
     ref.incompatible = true;
-    if (reporter.verbose) reporter.verbose(`${ref.name}@${ref.version}: not downloaded, ${why} does not match this machine`);
+    if (reporter.verbose) reporter.verbose(`${ref.name}@${ref.version}: not downloaded, ${why}`);
   }
   reporter.info(
     `Skipped downloading ${skipped.size} optional package${skipped.size === 1 ? '' : 's'} built for other platforms ` +

@@ -109450,7 +109450,7 @@ var require_platform_filter = __commonJS({
       const judge = /* @__PURE__ */ __name((candidate) => {
         const dimension = firstMismatch(candidate.known, platform);
         if (dimension) {
-          skipped.set(candidate.manifest, `${dimension} ${JSON.stringify(candidate.known[dimension])}`);
+          skipped.set(candidate.manifest, `${dimension} ${JSON.stringify(candidate.known[dimension])} does not match this machine`);
           return true;
         }
         return false;
@@ -109479,6 +109479,51 @@ var require_platform_filter = __commonJS({
           }
         });
       }
+      const refs = [];
+      const seenRefs = /* @__PURE__ */ new Set();
+      for (const manifest of manifests) {
+        const ref = manifest && manifest._reference;
+        if (!ref || seenRefs.has(ref)) continue;
+        seenRefs.add(ref);
+        refs.push(ref);
+      }
+      const manifestByRef = /* @__PURE__ */ new Map();
+      for (const manifest of manifests) {
+        const ref = manifest && manifest._reference;
+        if (ref && !manifestByRef.has(ref)) manifestByRef.set(ref, manifest);
+      }
+      const refByPattern = /* @__PURE__ */ new Map();
+      for (const ref of refs) for (const pattern of ref.patterns || []) refByPattern.set(pattern, ref);
+      const parentsOf = /* @__PURE__ */ new Map();
+      for (const ref of refs) {
+        for (const pattern of ref.dependencies || []) {
+          const child = refByPattern.get(pattern);
+          if (!child) continue;
+          if (!parentsOf.has(child)) parentsOf.set(child, /* @__PURE__ */ new Set());
+          parentsOf.get(child).add(ref);
+        }
+      }
+      const skippedRefs = new Set([...skipped.keys()].map((manifest) => manifest._reference));
+      let propagated = true;
+      while (propagated) {
+        propagated = false;
+        for (const ref of refs) {
+          if (skippedRefs.has(ref) || !isSkippable(ref)) continue;
+          const parents = parentsOf.get(ref);
+          if (!parents || parents.size === 0) continue;
+          let everyParentSkipped = true;
+          for (const parent of parents) {
+            if (!skippedRefs.has(parent)) {
+              everyParentSkipped = false;
+              break;
+            }
+          }
+          if (!everyParentSkipped) continue;
+          skippedRefs.add(ref);
+          skipped.set(manifestByRef.get(ref), "its parent is skipped");
+          propagated = true;
+        }
+      }
       if (learned && Object.keys(learned).length > 0) saveCache(config, learned);
       if (skipped.size === 0) return manifests;
       const reporter = config.reporter;
@@ -109486,7 +109531,7 @@ var require_platform_filter = __commonJS({
         const ref = manifest._reference;
         ref.ignore = true;
         ref.incompatible = true;
-        if (reporter.verbose) reporter.verbose(`${ref.name}@${ref.version}: not downloaded, ${why} does not match this machine`);
+        if (reporter.verbose) reporter.verbose(`${ref.name}@${ref.version}: not downloaded, ${why}`);
       }
       reporter.info(
         `Skipped downloading ${skipped.size} optional package${skipped.size === 1 ? "" : "s"} built for other platforms (this machine: ${describePlatform(platform)}).`

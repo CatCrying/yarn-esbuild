@@ -12,6 +12,10 @@ not update anything inside the bundle (see the limitations section of README.md)
 | tough-cookie | 2.3.4 | 884 |
 | yarn | 1.22.22 | 438 |
 
+## Known advisories
+
+None recorded yet. Add a row to `ADVISORIES` in `scripts/list-embedded-deps.mjs` when one is found.
+
 ## Everything else
 
 The tarball of yarn@1.22.22 carries no dependency list or lockfile, and yarn ships all of its

@@ -17,30 +17,15 @@ concurrency:
 
 jobs:
   # The main gate: the full offline suite on the supported Node versions, on Linux and macOS.
-  # Node 18 and 20 are past end-of-life; they still run but do not block (experimental).
   # `test:online` is deliberately not part of the gate - it needs the real registry.
   test:
-    name: test (node ${{ matrix.node }}, ${{ matrix.os }})${{ matrix.experimental && ' [experimental]' || '' }}
+    name: test (node ${{ matrix.node }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.experimental == true }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        node: [18, 20, 22, 24, 26]
-        include:
-          - node: 18
-            experimental: true
-          - node: 20
-            experimental: true
-        exclude:
-          # macOS runners are capacity-constrained (and capped at 5 concurrent jobs for
-          # the whole account): the EOL versions are covered on ubuntu, keep macOS for the
-          # versions that are actually gated
-          - os: macos-latest
-            node: 18
-          - os: macos-latest
-            node: 20
+        node: [22, 24, 26]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -55,6 +40,32 @@ jobs:
       - run: npm run build
       - if: runner.os != 'Windows'
         run: git diff --exit-code -- src/ static/ dist/
+      - run: npm test
+      - run: npm run test:url
+      - run: npm run test:platform
+      - run: npm run test:otp
+      - run: npm run verify
+
+  # Node 18 and 20 are past end-of-life: they still run (ubuntu only) but do not block.
+  # A separate job so their failures can never leak into ci-ok.
+  test-legacy:
+    name: test (node ${{ matrix.node }}, ubuntu-latest) [experimental]
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [18, 20]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run fetch
+      - run: npm run extract
+      - run: npm run build
       - run: npm test
       - run: npm run test:url
       - run: npm run test:platform
@@ -91,8 +102,7 @@ jobs:
           path: dist-sourcemap/lib/cli.js.map
           if-no-files-found: error
 
-  # Alpine is musl: this is the real-world check for the libc half of the platform filter,
-  # which was previously only unit-tested against the matching rules.
+  # Alpine is musl: the real-world check for the libc half of the platform filter.
   alpine:
     name: alpine / musl (node 22)
     runs-on: ubuntu-latest
@@ -110,13 +120,9 @@ jobs:
       - run: npm run test:otp
       - run: npm run verify
 
-  # Windows is not a gate yet: yarn.cmd, the Windows branch of the DEP0190 fix in
-  # `yarn create`, and link/global behaviour on Windows are untested upstream of this job.
-  # The job exists to gather that signal without blocking everything else.
   windows:
-    name: windows (informational, node 22)
+    name: windows (node 22)
     runs-on: windows-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -131,8 +137,7 @@ jobs:
       - run: npm run test:url
       - run: npm test
 
-  # The online suite talks to the real npm registry, so it runs on schedule/manual only
-  # (it is excluded from push/PR runs by the event condition, not by a matrix flag).
+  # The online suite talks to the real npm registry, so it runs on schedule/manual only.
   online:
     name: online suite (node 22)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -148,3 +153,20 @@ jobs:
       - run: npm run extract
       - run: npm run build
       - run: npm run test:online
+
+  # Single check to require in branch protection: green only when every gating job is green.
+  # test-legacy (EOL Node) and online (nightly/manual) are intentionally not in `needs`.
+  ci-ok:
+    name: ci-ok
+    if: always()
+    needs: [test, minify, alpine, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail unless every gating job succeeded
+        run: |
+          echo '${{ toJSON(needs) }}'
+          failed=$(echo '${{ join(needs.*.result, " ") }}' | tr ' ' '\n' | grep -vE '^(success|skipped)?$' | wc -l)
+          if [ "$failed" -ne 0 ]; then
+            echo "a gating job did not succeed: ${{ join(needs.*.result, ' ') }}"
+            exit 1
+          fi

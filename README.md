@@ -46,8 +46,9 @@ node dist/bin/yarn.js --version
 ## โครงสร้าง
 
 ```
-.github/workflows/ci.yml  CI: ชุด offline บน Node 22/24/26 เป็น gate (18/20 เป็น experimental เพราะ EOL) บน Linux/macOS,
-                        build แบบ minify/mangle + sourcemap artifact, Alpine (musl), Windows แบบ informational และ online แบบ nightly/manual
+.github/workflows/ci.yml  CI: ชุด offline บน Node 22/24/26 บน Linux/macOS (18/20 แยกเป็น job experimental เพราะ EOL),
+                        build แบบ minify/mangle + sourcemap artifact, Alpine (musl), Windows และ aggregate check `ci-ok`
+.github/dependabot.yml  อัปเดต action เวอร์ชันและ devDependencies เดือนละครั้ง
 build.mjs               ตั้งค่า esbuild + ประกอบโฟลเดอร์ dist/ (ปฏิเสธ --outdir ที่เป็น root หรือ ancestor ของโปรเจกต์ และตรวจ bundle ว่าไม่มีโค้ดคำสั่งที่ตัดเหลืออยู่)
 scripts/fetch.mjs       ดึง tarball จาก registry (เฉพาะ yarn@1.22.22 ที่กฎใน extract.mjs ผูกไว้)
 scripts/extract.mjs     แตก webpack bundle เป็นโมดูล
@@ -204,6 +205,8 @@ legacy parser จึงยังเป็นตัวที่ใช้อยู
 **ความปลอดภัย (ไม่เดา ไม่แน่ใจก็โหลดตามเดิม):**
 
 - ข้ามเฉพาะแพ็กเกจ optional ที่มาจาก registry แบบ tarball แพ็กเกจที่จำเป็นไม่แตะ (ยัง error เหมือนเดิมเมื่อไม่เข้ากัน)
+- แพ็กเกจที่อยู่ใต้ parent ที่ถูกข้ามจะไม่ถูกโหลดด้วย (yarn ไม่ติดตั้ง optional dependency ของแพ็กเกจที่ถูกข้ามอยู่แล้ว)
+  แต่จะข้ามก็ต่อเมื่อ **ทุก** parent ถูกข้าม ถ้าใช้ร่วมกับ parent ที่ยังอยู่ก็โหลดตามเดิม และถ้าจับคู่ pattern กับ parent ไม่ได้ก็ไม่ข้าม
 - ถ้าตอบไม่ได้ (registry ไม่มี endpoint รายเวอร์ชัน, ไม่มีสิทธิ์, เครือข่ายมีปัญหา) จะโหลดตามเดิม ตัวเช็กหลังโหลดยังกรอง `node_modules` ให้ถูก
 - ไม่ข้ามแพ็กเกจที่อยู่ใน cache อยู่แล้ว และชื่อ libc ที่ไม่ใช่ `glibc`/`musl` จะไม่ถูกใช้ตัดสิน
 - ปิดได้: `--ignore-platform` (ติดตั้งทุกแพลตฟอร์มเหมือนเดิม), `yarn config set platform-filter false` หรือ `YARN_PLATFORM_FILTER=false`
@@ -222,7 +225,7 @@ legacy parser จึงยังเป็นตัวที่ใช้อยู
 - `npm test` (ชุด offline 25 ขั้นตอน + 10 เคสความต่างที่ตั้งใจ), `npm run test:url`, `npm run test:platform` (10 สถานการณ์),
   `npm run test:otp` และ `npm run verify` ผ่านบน Node 18, 20, 22 และ 24 และบน Node 26.14.0
   (ชุด offline ครบ 25/25 ขั้นตอนและ 10/10 เคส บนเครื่อง Android/Termux ที่ fixture ใช้ shebang ของ node ตัวจริงแทน `/usr/bin/env`)
-  ส่วน CI ใน `.github/workflows/ci.yml` รัน matrix บน Node 22/24/26 (gate) และ 18/20 (experimental เพราะ EOL) บน Linux/macOS
+  ส่วน CI ใน `.github/workflows/ci.yml` รัน matrix บน Node 22/24/26 บน Linux/macOS และ Node 18/20 แยกเป็น job experimental เพราะ EOL
   พร้อม job Alpine, minify/mangle + sourcemap artifact และ online suite แบบ nightly/manual
   (รันบน GitHub Actions ครั้งแรก 18 ธ.ค. 2026 ผ่านครบทุก job ที่รัน: Alpine, Windows, macOS/Linux ทุกรุ่น และ minify/mangle;
   online suite ถูกข้ามใน push ตามที่ออกแบบ)
@@ -244,10 +247,10 @@ legacy parser จึงยังเป็นตัวที่ใช้อยู
 ## ข้อจำกัด
 
 - การทดสอบในเครื่องทำบน Linux (Node 18–24 และ 26) เป็นหลัก `.github/workflows/ci.yml` รัน matrix บน Linux และ macOS:
-  Node 22/24/26 เป็น gate ส่วน 18/20 ยังรันแต่เป็น experimental (`continue-on-error`) เพราะหมดอายุแล้ว
+  Node 22/24/26 เป็น gate ส่วน 18/20 แยกเป็น job `test-legacy` แบบ experimental (`continue-on-error`) เพราะหมดอายุแล้ว
   พร้อม Alpine (musl), minify/mangle build, sourcemap artifact และ online suite แบบ nightly/manual
-  แต่ฝั่ง Windows (`yarn.cmd`, สาขา Windows ของ patch DEP0190 ใน `yarn create`) อยู่ใน CI แบบ informational
-  (ผ่านแล้วใน run แรก ๆ ที่รันจริง แต่ยัง `continue-on-error` ไม่ใช่ gate) และ Node ต่ำกว่า 18 ยังไม่ได้ทดสอบ
+  ฝั่ง Windows (`yarn.cmd`, สาขา Windows ของ patch DEP0190 ใน `yarn create`) เป็น gate แล้วหลังผ่านติดกันหลาย run
+  (เดิม informational และเจอบั๊ก path/`LOCALAPPDATA` ของเทสต์เองที่ CI จับได้) และ Node ต่ำกว่า 18 ยังไม่ได้ทดสอบ
   (`target` ตั้งเป็น `node12` ใน `build.mjs` ปรับได้, `engines` ใน `dist/package.json` ตามค่านั้น
   ส่วน `engines` ของโปรเจกต์คือ `>=18` เพราะโค้ดยังรันได้บน 18/20 แม้ CI จะไม่ gate)
 - แพ็กเกจผลลัพธ์ยังใช้ชื่อและเวอร์ชัน `yarn@1.22.22` (และ `yarn --version` รายงาน 1.22.22 จาก manifest ที่ฝังใน bundle
