@@ -42,9 +42,13 @@ for (const [label, file] of Object.entries(CLI)) {
 const NODE_SHEBANG = /[ \t]/.test(process.execPath) ? '#!/usr/bin/env node' : `#!${process.execPath}`;
 
 function makeWorkspace(label) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `yarn-smoke-${label}-`)));
+  // keep both forms: on Windows os.tmpdir() is usually the short 8.3 name (RUNNER~1) while
+  // realpath resolves it to the long one, and yarn may print either
+  const rawRoot = fs.mkdtempSync(path.join(os.tmpdir(), `yarn-smoke-${label}-`));
+  const root = fs.realpathSync(rawRoot);
   const ws = {
     root,
+    rawRoot,
     home: path.join(root, 'home'),
     cache: path.join(root, 'cache'),
     app: path.join(root, 'app'),
@@ -96,6 +100,10 @@ function envFor(ws) {
     HOME: ws.home,
     USERPROFILE: ws.home,
     XDG_CONFIG_HOME: path.join(ws.home, '.config'),
+    // Windows: yarn keeps its global/link state under %LOCALAPPDATA% - without this the
+    // original and rebuilt runs would share it (a link left by one run is seen by the other)
+    LOCALAPPDATA: path.join(ws.home, 'AppData', 'Local'),
+    APPDATA: path.join(ws.home, 'AppData', 'Roaming'),
     YARN_CACHE_FOLDER: ws.cache,
     // `yarn link` / `yarn global` / `yarn create` keep state outside the project. Keep all of it inside the
     // temporary workspace, whoever runs the test:
@@ -110,11 +118,21 @@ function envFor(ws) {
   });
 }
 
+/** literal path -> regex: either separator, any case (Windows paths are case-insensitive) */
+function pathPattern(p) {
+  return p
+    .split(/[\\/]/)
+    .map((segment) => segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('[\\\\/]');
+}
+
 function normalize(text, ws) {
-  return text
-    .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
-    .split(ws.root)
-    .join('<TMP>')
+  let out = text.replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+  // both forms of the workspace path: realpath (long) and the raw mkdtemp name (short 8.3 on Windows)
+  for (const p of new Set([ws.root, ws.rawRoot])) {
+    if (p) out = out.replace(new RegExp(pathPattern(p), 'gi'), '<TMP>');
+  }
+  return out
     .replace(/Done in \d+(\.\d+)?s\./g, 'Done in <t>s.')
     .replace(/yarn--\d+-[\d.]+/g, 'yarn--<id>')
     // Node prefixes its own warnings with the pid: "(node:4865) [DEP0169] DeprecationWarning: ..."

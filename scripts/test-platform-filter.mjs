@@ -115,8 +115,26 @@ const allows = (list, value) => {
 const fitsOsCpu = (f) => allows(f.os, HOST.os) && allows(f.cpu, HOST.cpu);
 const fitsLibc = (f) => HOST.libc == null || allows(f.libc, HOST.libc);
 
+const fitsAll = (name) => fitsOsCpu(fieldsOf[name]) && fitsLibc(fieldsOf[name]);
 const byOsCpu = OPTIONAL.filter((name) => fitsOsCpu(fieldsOf[name])); // what yarn 1 links
-const byAll = byOsCpu.filter((name) => fitsLibc(fieldsOf[name])); // what the filter keeps
+const byAll = OPTIONAL.filter(fitsAll); // what the filter may download (each package by its own fields)
+// What ends up in node_modules: a package below a parent that was skipped is never linked,
+// even when its own os/cpu/libc would fit (e.g. @fake/libs-linux-x64 is the optional child of
+// the glibc-only bundler, so it is absent on musl). Downloads are not pruned that way, only links.
+const reachable = (fits) => {
+  const included = [];
+  const visit = (deps) => {
+    for (const name of Object.keys(deps)) {
+      if (included.includes(name) || !fits(name)) continue;
+      included.push(name);
+      const manifest = packages[name] && packages[name]['1.0.0'];
+      if (manifest && manifest.optionalDependencies) visit(manifest.optionalDependencies);
+    }
+  };
+  visit(optionalDependencies);
+  return included.sort();
+};
+const byAllLinked = reachable(fitsAll);
 const withBundler = (names) => ['fake-bundler', ...names].sort();
 
 /* --------------------------------------------------------------------------- running */
@@ -220,7 +238,7 @@ await scenario('fresh install, no lockfile', async (check) => {
   check(`original downloads all ${ALL_TARBALLS} packages`, original.tarballs.length === ALL_TARBALLS, `got ${original.tarballs.length}`);
   check(`rebuilt downloads only what fits (${withBundler(byAll).length})`, same(rebuilt.tarballs, withBundler(byAll)), `got ${show(rebuilt.tarballs)}, expected ${show(withBundler(byAll))}`);
   check('original links what fits os and cpu', same(original.tree, withBundler(byOsCpu)), `got ${show(original.tree)}`);
-  check('rebuilt links what fits os, cpu and libc', same(rebuilt.tree, withBundler(byAll)), `got ${show(rebuilt.tree)}`);
+  check('rebuilt links what fits os, cpu and libc', same(rebuilt.tree, withBundler(byAllLinked)), `got ${show(rebuilt.tree)}, expected ${show(withBundler(byAllLinked))}`);
   const skipped = OPTIONAL.length - byAll.length;
   check(`rebuilt says what it skipped (${skipped})`, skipped === 0 ? !/Skipped downloading/.test(rebuilt.stdout) : new RegExp(`Skipped downloading ${skipped} optional package`).test(rebuilt.stdout), rebuilt.stdout.split('\n').filter((l) => /Skipped/.test(l)).join(' | '));
   check('original says nothing about it', !/Skipped downloading/.test(original.stdout));
@@ -256,7 +274,7 @@ await scenario('lockfile, cold cache (the lockfile has no os/cpu)', async (check
   check(`original downloads all ${ALL_TARBALLS}`, original.tarballs.length === ALL_TARBALLS);
   check('rebuilt downloads only what fits', same(rebuilt.tarballs, withBundler(byAll)), `got ${show(rebuilt.tarballs)}`);
   check(`rebuilt asks one small document per optional package (${OPTIONAL.length})`, same(rebuilt.versionDocs, [...OPTIONAL].sort()), `got ${rebuilt.versionDocs.length}`);
-  check('rebuilt links what fits os, cpu and libc', same(rebuilt.tree, withBundler(byAll)), `got ${show(rebuilt.tree)}`);
+  check('rebuilt links what fits os, cpu and libc', same(rebuilt.tree, withBundler(byAllLinked)), `got ${show(rebuilt.tree)}, expected ${show(withBundler(byAllLinked))}`);
 });
 
 await scenario('same cache, node_modules removed: nothing to ask, nothing to download', async (check) => {
@@ -267,7 +285,7 @@ await scenario('same cache, node_modules removed: nothing to ask, nothing to dow
   check('both runs exit 0', first.status === 0 && second.status === 0, `${first.status} / ${second.status}`);
   check('second run: no downloads', second.tarballs.length === 0, `${second.tarballs.length}`);
   check('second run: no per-version documents (the platform info is cached)', second.versionDocs.length === 0, `${second.versionDocs.length}`);
-  check('second run: same node_modules', same(installed(ws), withBundler(byAll)), show(installed(ws)));
+  check('second run: same node_modules', same(installed(ws), withBundler(byAllLinked)), show(installed(ws)));
   const cacheList = await runYarn('rebuilt', ws, ['cache', 'list']);
   check('yarn cache list is fine with the cache file in the folder', cacheList.status === 0, cacheList.stderr.slice(-200));
 });
@@ -343,11 +361,11 @@ await scenario('a registry without the per-version endpoint: falls back to downl
   const { rebuiltFresh, rebuiltCold, originalCold } = results;
   check('fresh and cold runs exit 0', rebuiltFresh.status === 0 && rebuiltCold.status === 0, `${rebuiltFresh.status} / ${rebuiltCold.status}\n${rebuiltCold.stderr.slice(-300)}`);
   check('cold: every question got a 404, so everything is downloaded as before', rebuiltCold.tarballs.length === ALL_TARBALLS && rebuiltCold.versionDocs.length === OPTIONAL.length, `${rebuiltCold.tarballs.length} tarballs, ${rebuiltCold.versionDocs.length} questions`);
-  check('cold: node_modules is still right, libc included (the compatibility check takes over)', same(rebuiltCold.tree, withBundler(byAll)), `got ${show(rebuiltCold.tree)}`);
+  check('cold: node_modules is still right, libc included (the compatibility check takes over)', same(rebuiltCold.tree, withBundler(byAllLinked)), `got ${show(rebuiltCold.tree)}`);
   check('cold: original links what fits os and cpu', same(originalCold.tree, withBundler(byOsCpu)));
   check('fresh: os/cpu from the packument still avoid every download that does not fit os/cpu', same(rebuiltFresh.tarballs, withBundler(byOsCpu)), `got ${show(rebuiltFresh.tarballs)}`);
   check('fresh: same yarn.lock as the original', rebuiltFresh.lock === results.originalFresh.lock);
-  check('fresh: node_modules is right', same(rebuiltFresh.tree, withBundler(byAll)), `got ${show(rebuiltFresh.tree)}`);
+  check('fresh: node_modules is right', same(rebuiltFresh.tree, withBundler(byAllLinked)), `got ${show(rebuiltFresh.tree)}`);
 });
 
 await scenario('a required package that does not fit is still an error, the same one', async (check) => {
