@@ -118,12 +118,16 @@ function envFor(ws) {
   });
 }
 
-/** literal path -> regex: either separator, any case (Windows paths are case-insensitive) */
+/**
+ * literal path -> regex: any case (Windows paths are case-insensitive), either separator, and
+ * any run of them (JSON-style output escapes a backslash as two: 'C:\\Users\\...').
+ */
 function pathPattern(p) {
   return p
-    .split(/[\\/]/)
+    .split(/[\\/]+/)
+    .filter(Boolean)
     .map((segment) => segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-    .join('[\\\\/]');
+    .join('[\\\\/]+');
 }
 
 function normalize(text, ws) {
