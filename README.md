@@ -188,7 +188,7 @@ legacy parser จึงยังเป็นตัวที่ใช้อยู
 
 **วิธีแก้:** ก่อนขั้นดาวน์โหลด `features/platform-filter.js` ตัดสินใจว่าแพ็กเกจ optional ตัวไหนใช้กับเครื่องนี้ไม่ได้ แล้วไม่โหลดตัวนั้น
 (ตั้งธง `ignore`/`incompatible` ชุดเดียวกับที่ yarn ตั้งเองตอนเช็กความเข้ากันได้ ผลหลังจากนั้นจึงเหมือนเดิม) ข้อมูลแพลตฟอร์มมาจาก
-(1) `os`/`cpu` ใน manifest เมื่อ resolve จาก registry (2) ไฟล์ `<cache>/v6/.platform-info.json` ที่จำผลไว้
+(1) `os`/`cpu` ใน manifest เมื่อ resolve จาก registry (2) ไฟล์ `.platform-info.json` ใน global folder (`~/.config/yarn/global`) ที่จำผลไว้
 (3) document รายเวอร์ชันจาก registry (`GET /<ชื่อ>/<เวอร์ชัน>` ~2 KB ซึ่งมี `libc` ต่างจาก packument แบบย่อที่ yarn ขอ) และเพิ่มการเช็ก `libc`
 ในขั้นตรวจความเข้ากันได้ (เฉพาะแพ็กเกจ optional)
 
@@ -217,7 +217,9 @@ legacy parser จึงยังเป็นตัวที่ใช้อยู
 - เมื่อมีการข้าม จะมีบรรทัด `info Skipped downloading N optional packages built for other platforms (this machine: linux x64 glibc).`
   (yarn ตัวต้นฉบับเงียบ) ใช้ `--verbose` ดูรายชื่อและเหตุผล
 - กรณีมี lockfile และ cache เย็น ครั้งแรกจะขอ document รายเวอร์ชันชิ้นละ ~2 KB ต่อแพ็กเกจ optional (ตัวอย่างข้างบน 64 ชิ้น ~130 KB
-  แทนการโหลด 55 tarball) ครั้งต่อไปไม่ขออีก (ข้อมูลเป็นของเวอร์ชันที่เผยแพร่แล้ว จึงเก็บถาวรได้ `yarn cache clean` ล้างไฟล์นี้ด้วย)
+  แทนการโหลด 55 tarball) ครั้งต่อไปไม่ขออีก ข้อมูลเป็นของเวอร์ชันที่เผยแพร่แล้ว (immutable) จึงเก็บใน global folder
+  และรอด `yarn cache clean` ได้ (ไฟล์เดิมใน cache ยังถูกอ่านอยู่) จำกัดไว้ 5,000 entries และเขียนเฉพาะเมื่อมีข้อมูลใหม่
+  แพ็กเกจที่ parent ถูกข้ามจะไม่ถูกถามด้วย (ถามเฉพาะที่ยังติดตั้งได้จริงหลังตัดสินรอบแรกแล้ว)
 - ถ้าต้องการติดตั้งให้แพลตฟอร์มอื่น (เช่น สร้าง Docker image บน macOS) ใช้ `--ignore-platform` เหมือนเดิม ยังไม่มีตัวเลือกระบุแพลตฟอร์มเป้าหมาย
 
 ## ผลการตรวจสอบ (Linux)

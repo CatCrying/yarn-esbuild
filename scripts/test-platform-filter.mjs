@@ -187,6 +187,20 @@ function runYarn(label, ws, args, reg = registry) {
 }
 
 const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null);
+/** first file with this name below dir (the platform cache moved from the yarn cache to the global folder) */
+function findFile(dir, name) {
+  if (!fs.existsSync(dir)) return null;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const found = findFile(full, name);
+      if (found) return found;
+    } else if (entry.name === name) {
+      return full;
+    }
+  }
+  return null;
+}
 function installed(ws) {
   const modules = path.join(ws.app, 'node_modules');
   if (!fs.existsSync(modules)) return [];
@@ -257,8 +271,10 @@ await scenario('fresh install, no lockfile', async (check) => {
     const integrity = await runYarn(label, results[label].ws, ['check', '--integrity']);
     check(`${label}: yarn check --integrity passes`, integrity.status === 0, integrity.stderr.slice(-200));
   }
-  const cacheEntries = read(path.join(results.rebuilt.ws.cache, 'v6', '.platform-info.json'));
-  check('platform cache written next to the yarn cache', Boolean(cacheEntries) && Object.keys(JSON.parse(cacheEntries).entries).length > 0);
+  const cacheFile = findFile(results.rebuilt.ws.home, '.platform-info.json');
+  const cacheEntries = cacheFile && read(cacheFile);
+  check('platform cache written outside the yarn cache (in the global folder)', Boolean(cacheEntries) && Object.keys(JSON.parse(cacheEntries).entries).length > 0, cacheFile || 'not found');
+  check('nothing platform-related is left inside the yarn cache', findFile(results.rebuilt.ws.cache, '.platform-info.json') === null);
 });
 
 await scenario('lockfile, cold cache (the lockfile has no os/cpu)', async (check) => {
@@ -288,6 +304,22 @@ await scenario('same cache, node_modules removed: nothing to ask, nothing to dow
   check('second run: same node_modules', same(installed(ws), withBundler(byAllLinked)), show(installed(ws)));
   const cacheList = await runYarn('rebuilt', ws, ['cache', 'list']);
   check('yarn cache list is fine with the cache file in the folder', cacheList.status === 0, cacheList.stderr.slice(-200));
+});
+
+await scenario('platform info survives yarn cache clean (the cache lives in the global folder)', async (check) => {
+  const ws = makeWorkspace('rebuilt', registry, { lockfile });
+  const first = await runYarn('rebuilt', ws, ['install', '--frozen-lockfile']);
+  const before = findFile(ws.home, '.platform-info.json');
+  const cleaned = await runYarn('rebuilt', ws, ['cache', 'clean']);
+  const after = findFile(ws.home, '.platform-info.json');
+  fs.rmSync(path.join(ws.app, 'node_modules'), { recursive: true, force: true }); // otherwise there is nothing to reinstall
+  const second = await runYarn('rebuilt', ws, ['install', '--frozen-lockfile']);
+  check('first run exit 0', first.status === 0, first.stderr.slice(-200));
+  check('the platform info is stored in the global folder ($HOME)', Boolean(before), before || 'not found');
+  check('yarn cache clean exit 0', cleaned.status === 0, cleaned.stderr.slice(-200));
+  check('the platform info is still there after cache clean', Boolean(after) && read(after) === read(before));
+  check('the install after cache clean asks no per-version documents', second.versionDocs.length === 0, `${second.versionDocs.length}`);
+  check('but the tarballs are downloaded again (the yarn cache was cleaned)', second.tarballs.length === withBundler(byAllLinked).length, `${second.tarballs.length}`);
 });
 
 await scenario('--ignore-platform turns the filter off', async (check) => {
@@ -438,6 +470,22 @@ await scenario('unit: matching rules of the filter', async (check) => {
   const skippedParent = manifest('parent-aix2', { os: ['aix'] }, ['shared@1.0.0']);
   const selectedShared = await filter.selectManifestsToFetch([keptParent, skippedParent, sharedChild], selectConfig);
   check('a child shared with a kept parent is kept', names(selectedShared).includes('shared'), names(selectedShared).join(', '));
+
+  // ... and it is not even asked about: only what is still reachable after the first round is
+  let asked = 0;
+  const askConfig = {
+    ...selectConfig,
+    offline: false,
+    registries: { npm: { request: async () => { asked++; return null; } } },
+    isValidModuleDest: async () => false,
+    generateModuleCachePath: () => '',
+  };
+  await filter.selectManifestsToFetch([manifest('parent-aix3', { os: ['aix'] }, ['orphan@1.0.0']), manifest('orphan')], askConfig);
+  check('a child of a skipped parent is not asked about either', asked === 0, `${asked} request(s)`);
+  const requiredParent = manifest('parent-required', {}, ['kept-child@1.0.0']);
+  requiredParent._reference.optional = false; // a required parent is never a candidate (and never asked about)
+  await filter.selectManifestsToFetch([requiredParent, manifest('kept-child')], askConfig);
+  check('a child of a kept parent is still asked about (nothing known about it)', asked === 1, `${asked} request(s)`);
 });
 
 /* ---------------------------------------------------------------------------- end */

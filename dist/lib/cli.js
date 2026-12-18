@@ -109365,24 +109365,40 @@ var require_platform_filter = __commonJS({
     }
     __name(downloadFilterEnabled, "downloadFilterEnabled");
     function cacheFile(config) {
-      return path.join(config.cacheFolder, ".platform-info.json");
+      return path.join(config.globalFolder || config.cacheFolder, ".platform-info.json");
     }
     __name(cacheFile, "cacheFile");
-    function loadCache(config) {
+    function legacyCacheFile(config) {
+      return path.join(config.cacheFolder, ".platform-info.json");
+    }
+    __name(legacyCacheFile, "legacyCacheFile");
+    function readEntries(file) {
       try {
-        const data = JSON.parse(fs.readFileSync(cacheFile(config), "utf8"));
+        const data = JSON.parse(fs.readFileSync(file, "utf8"));
         if (data && data.version === 1 && data.entries && typeof data.entries === "object") return data.entries;
       } catch (_) {
       }
       return {};
     }
+    __name(readEntries, "readEntries");
+    function loadCache(config) {
+      return Object.assign({}, readEntries(legacyCacheFile(config)), readEntries(cacheFile(config)));
+    }
     __name(loadCache, "loadCache");
+    var MAX_CACHE_ENTRIES = 5e3;
     function saveCache(config, learned) {
       try {
         const file = cacheFile(config);
         const entries = loadCache(config);
-        Object.assign(entries, learned);
-        fs.mkdirSync(config.cacheFolder, { recursive: true });
+        let changed = false;
+        for (const key of Object.keys(learned)) {
+          if (JSON.stringify(entries[key]) !== JSON.stringify(learned[key])) changed = true;
+          entries[key] = learned[key];
+        }
+        if (!changed) return;
+        const keys = Object.keys(entries);
+        for (const key of keys.slice(0, Math.max(0, keys.length - MAX_CACHE_ENTRIES))) delete entries[key];
+        fs.mkdirSync(path.dirname(file), { recursive: true });
         const temporary = `${file}.${process.pid}.tmp`;
         fs.writeFileSync(temporary, JSON.stringify({ version: 1, entries }));
         fs.renameSync(temporary, file);
@@ -109455,30 +109471,6 @@ var require_platform_filter = __commonJS({
         }
         return false;
       }, "judge");
-      for (const candidate of candidates) {
-        if (candidate.manifest.os || candidate.manifest.cpu) {
-          learned[candidate.key] = Object.assign({}, cache[candidate.key], {
-            os: listOrNull(candidate.manifest.os),
-            cpu: listOrNull(candidate.manifest.cpu)
-          });
-        }
-        if (judge(candidate)) continue;
-        if (needsRegistry(candidate.known, platform)) toAsk.push(candidate);
-      }
-      if (toAsk.length > 0 && !config.offline) {
-        const limit = Math.max(1, Number(config.networkConcurrency) || 8);
-        await runPool(toAsk, limit, async (candidate) => {
-          try {
-            if (await config.isValidModuleDest(config.generateModuleCachePath(candidate.ref))) return;
-            const answer = await askRegistry(config, candidate.ref);
-            if (!answer) return;
-            candidate.known = answer;
-            learned[candidate.key] = answer;
-            judge(candidate);
-          } catch (_) {
-          }
-        });
-      }
       const refs = [];
       const seenRefs = /* @__PURE__ */ new Set();
       for (const manifest of manifests) {
@@ -109503,27 +109495,57 @@ var require_platform_filter = __commonJS({
           parentsOf.get(child).add(ref);
         }
       }
-      const skippedRefs = new Set([...skipped.keys()].map((manifest) => manifest._reference));
-      let propagated = true;
-      while (propagated) {
-        propagated = false;
-        for (const ref of refs) {
-          if (skippedRefs.has(ref) || !isSkippable(ref)) continue;
-          const parents = parentsOf.get(ref);
-          if (!parents || parents.size === 0) continue;
-          let everyParentSkipped = true;
-          for (const parent of parents) {
-            if (!skippedRefs.has(parent)) {
-              everyParentSkipped = false;
-              break;
+      const skippedRefs = /* @__PURE__ */ new Set();
+      const propagateToChildren = /* @__PURE__ */ __name(() => {
+        for (const manifest of skipped.keys()) skippedRefs.add(manifest._reference);
+        let propagated = true;
+        while (propagated) {
+          propagated = false;
+          for (const ref of refs) {
+            if (skippedRefs.has(ref) || !isSkippable(ref)) continue;
+            const parents = parentsOf.get(ref);
+            if (!parents || parents.size === 0) continue;
+            let everyParentSkipped = true;
+            for (const parent of parents) {
+              if (!skippedRefs.has(parent)) {
+                everyParentSkipped = false;
+                break;
+              }
             }
+            if (!everyParentSkipped) continue;
+            skippedRefs.add(ref);
+            skipped.set(manifestByRef.get(ref), "its parent is skipped");
+            propagated = true;
           }
-          if (!everyParentSkipped) continue;
-          skippedRefs.add(ref);
-          skipped.set(manifestByRef.get(ref), "its parent is skipped");
-          propagated = true;
         }
+      }, "propagateToChildren");
+      for (const candidate of candidates) {
+        if (candidate.manifest.os || candidate.manifest.cpu) {
+          learned[candidate.key] = Object.assign({}, cache[candidate.key], {
+            os: listOrNull(candidate.manifest.os),
+            cpu: listOrNull(candidate.manifest.cpu)
+          });
+        }
+        if (judge(candidate)) continue;
+        if (needsRegistry(candidate.known, platform)) toAsk.push(candidate);
       }
+      propagateToChildren();
+      const stillNeeded = toAsk.filter((candidate) => !skipped.has(candidate.manifest));
+      if (stillNeeded.length > 0 && !config.offline) {
+        const limit = Math.max(1, Number(config.networkConcurrency) || 8);
+        await runPool(stillNeeded, limit, async (candidate) => {
+          try {
+            if (await config.isValidModuleDest(config.generateModuleCachePath(candidate.ref))) return;
+            const answer = await askRegistry(config, candidate.ref);
+            if (!answer) return;
+            candidate.known = answer;
+            learned[candidate.key] = answer;
+            judge(candidate);
+          } catch (_) {
+          }
+        });
+      }
+      propagateToChildren();
       if (learned && Object.keys(learned).length > 0) saveCache(config, learned);
       if (skipped.size === 0) return manifests;
       const reporter = config.reporter;

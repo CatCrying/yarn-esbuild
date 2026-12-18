@@ -19,7 +19,8 @@
  *   libcIncompatible()        the compatibility check: optional packages for the other libc are ignored
  *
  * Where the fields come from, cheapest first: the manifest (resolved from the registry just now), the platform
- * cache (<yarn cache folder>/.platform-info.json), the registry's document for that one version (~2 KB; the
+ * cache (<global folder>/.platform-info.json, kept across `yarn cache clean`; the old location inside the yarn
+ * cache is still read), the registry's document for that one version (~2 KB; the
  * abbreviated packument yarn asks for has os and cpu but not libc). If nothing can be learned the package is
  * downloaded as before, so the worst case is the old behaviour.
  *
@@ -142,25 +143,47 @@ function downloadFilterEnabled(config) {
 
 /* ------------------------------------------------------------------------- cache */
 
+// The cache lives in the global folder, not in the yarn cache: its entries are keyed by the
+// tarball url of a published (immutable) version, so they stay valid when the yarn cache is
+// cleaned, and `yarn cache clean` no longer throws the knowledge away.
 function cacheFile(config) {
+  return path.join(config.globalFolder || config.cacheFolder, '.platform-info.json');
+}
+
+/** where it used to live (inside the yarn cache); still read so existing caches are not lost */
+function legacyCacheFile(config) {
   return path.join(config.cacheFolder, '.platform-info.json');
 }
 
-/** { <tarball url>: { os, cpu, libc? } }, where a missing key means "not known" and null means "none" */
-function loadCache(config) {
+function readEntries(file) {
   try {
-    const data = JSON.parse(fs.readFileSync(cacheFile(config), 'utf8'));
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (data && data.version === 1 && data.entries && typeof data.entries === 'object') return data.entries;
   } catch (_) {}
   return {};
 }
 
+/** { <tarball url>: { os, cpu, libc? } }, where a missing key means "not known" and null means "none" */
+function loadCache(config) {
+  return Object.assign({}, readEntries(legacyCacheFile(config)), readEntries(cacheFile(config)));
+}
+
+// entries are tiny (~100 bytes); the cap only keeps a cache that is never cleaned from growing forever
+const MAX_CACHE_ENTRIES = 5000;
+
 function saveCache(config, learned) {
   try {
     const file = cacheFile(config);
     const entries = loadCache(config); // another yarn may have added entries meanwhile
-    Object.assign(entries, learned);
-    fs.mkdirSync(config.cacheFolder, { recursive: true });
+    let changed = false;
+    for (const key of Object.keys(learned)) {
+      if (JSON.stringify(entries[key]) !== JSON.stringify(learned[key])) changed = true;
+      entries[key] = learned[key];
+    }
+    if (!changed) return; // do not rewrite the file on every install
+    const keys = Object.keys(entries);
+    for (const key of keys.slice(0, Math.max(0, keys.length - MAX_CACHE_ENTRIES))) delete entries[key];
+    fs.mkdirSync(path.dirname(file), { recursive: true });
     const temporary = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(temporary, JSON.stringify({ version: 1, entries }));
     fs.renameSync(temporary, file);
@@ -254,40 +277,12 @@ async function select(manifests, config) {
     return false;
   };
 
-  for (const candidate of candidates) {
-    // what the manifest already says (os/cpu from a fresh resolution) is worth keeping for later runs
-    if (candidate.manifest.os || candidate.manifest.cpu) {
-      learned[candidate.key] = Object.assign({}, cache[candidate.key], {
-        os: listOrNull(candidate.manifest.os),
-        cpu: listOrNull(candidate.manifest.cpu),
-      });
-    }
-    if (judge(candidate)) continue;
-    if (needsRegistry(candidate.known, platform)) toAsk.push(candidate);
-  }
-
-  // ask the registry about the rest, unless the package is in the yarn cache already (then there is nothing to save)
-  if (toAsk.length > 0 && !config.offline) {
-    const limit = Math.max(1, Number(config.networkConcurrency) || 8);
-    await runPool(toAsk, limit, async (candidate) => {
-      try {
-        if (await config.isValidModuleDest(config.generateModuleCachePath(candidate.ref))) return;
-        const answer = await askRegistry(config, candidate.ref);
-        if (!answer) return; // cannot tell: download it like yarn always did
-        candidate.known = answer;
-        learned[candidate.key] = answer;
-        judge(candidate);
-      } catch (_) {
-        // registry without that endpoint, no permission, network trouble: download it like yarn always did
-      }
-    });
-  }
-
   // A package below a skipped parent is never linked either (yarn only installs the optional
-  // dependencies of packages it keeps), so do not download it. Parent links are pattern strings
-  // (PackageReference.dependencies) resolved through the patterns of the manifests. Only skip
-  // when EVERY parent is skipped: a package shared with a kept parent is still needed. When a
-  // pattern cannot be resolved to a known reference nothing is skipped (no guessing).
+  // dependencies of packages it keeps), so do not download it - and do not ask the registry
+  // about it. Parent links are pattern strings (PackageReference.dependencies) resolved through
+  // the patterns of the manifests. Only skip when EVERY parent is skipped: a package shared
+  // with a kept parent is still needed. When a pattern cannot be resolved to a known reference
+  // nothing is skipped (no guessing).
   const refs = [];
   const seenRefs = new Set();
   for (const manifest of manifests) {
@@ -312,27 +307,67 @@ async function select(manifests, config) {
       parentsOf.get(child).add(ref);
     }
   }
-  const skippedRefs = new Set([...skipped.keys()].map((manifest) => manifest._reference));
-  let propagated = true;
-  while (propagated) {
-    propagated = false;
-    for (const ref of refs) {
-      if (skippedRefs.has(ref) || !isSkippable(ref)) continue; // required packages are never skipped
-      const parents = parentsOf.get(ref);
-      if (!parents || parents.size === 0) continue;
-      let everyParentSkipped = true;
-      for (const parent of parents) {
-        if (!skippedRefs.has(parent)) {
-          everyParentSkipped = false;
-          break;
+  const skippedRefs = new Set();
+  const propagateToChildren = () => {
+    for (const manifest of skipped.keys()) skippedRefs.add(manifest._reference);
+    let propagated = true;
+    while (propagated) {
+      propagated = false;
+      for (const ref of refs) {
+        if (skippedRefs.has(ref) || !isSkippable(ref)) continue; // required packages are never skipped
+        const parents = parentsOf.get(ref);
+        if (!parents || parents.size === 0) continue;
+        let everyParentSkipped = true;
+        for (const parent of parents) {
+          if (!skippedRefs.has(parent)) {
+            everyParentSkipped = false;
+            break;
+          }
         }
+        if (!everyParentSkipped) continue;
+        skippedRefs.add(ref);
+        skipped.set(manifestByRef.get(ref), 'its parent is skipped');
+        propagated = true;
       }
-      if (!everyParentSkipped) continue;
-      skippedRefs.add(ref);
-      skipped.set(manifestByRef.get(ref), 'its parent is skipped');
-      propagated = true;
     }
+  };
+
+  for (const candidate of candidates) {
+    // what the manifest already says (os/cpu from a fresh resolution) is worth keeping for later runs
+    if (candidate.manifest.os || candidate.manifest.cpu) {
+      learned[candidate.key] = Object.assign({}, cache[candidate.key], {
+        os: listOrNull(candidate.manifest.os),
+        cpu: listOrNull(candidate.manifest.cpu),
+      });
+    }
+    if (judge(candidate)) continue;
+    if (needsRegistry(candidate.known, platform)) toAsk.push(candidate);
   }
+
+  // first round: what the already known fields decided also decides their children
+  propagateToChildren();
+
+  // ask the registry about the rest, unless the package is in the yarn cache already (then there
+  // is nothing to save) or its parent is already known to be skipped (nothing to install either)
+  const stillNeeded = toAsk.filter((candidate) => !skipped.has(candidate.manifest));
+  if (stillNeeded.length > 0 && !config.offline) {
+    const limit = Math.max(1, Number(config.networkConcurrency) || 8);
+    await runPool(stillNeeded, limit, async (candidate) => {
+      try {
+        if (await config.isValidModuleDest(config.generateModuleCachePath(candidate.ref))) return;
+        const answer = await askRegistry(config, candidate.ref);
+        if (!answer) return; // cannot tell: download it like yarn always did
+        candidate.known = answer;
+        learned[candidate.key] = answer;
+        judge(candidate);
+      } catch (_) {
+        // registry without that endpoint, no permission, network trouble: download it like yarn always did
+      }
+    });
+  }
+
+  // second round: an answer may have skipped a parent whose children were asked already
+  propagateToChildren();
 
   if (learned && Object.keys(learned).length > 0) saveCache(config, learned);
   if (skipped.size === 0) return manifests;
