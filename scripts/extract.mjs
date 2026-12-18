@@ -358,6 +358,25 @@ REMOVALS.push(
 );
 
 /**
+ * `yarn dlx` is a new command (features/dlx.js). It is registered in the commands registry
+ * (module 273) right after `dedupe`, so the loops that add getDocsInfo and aliases see it like
+ * any other command. The registry entry is the only change: the implementation is a feature
+ * file, not patched yarn code.
+ */
+REMOVALS.push({
+  label: 'new command: dlx (registry entry)',
+  kind: 'replace',
+  moduleId: 273,
+  why: 'yarn 1.22.22 has no dlx command; features/dlx.js implements it.',
+  match: propertyTextIs(
+    'dedupe: (0, (_useless || _load_useless()).default)("The dedupe command isn\'t necessary. `yarn install` will already dedupe.")',
+  ),
+  replacement:
+    'dedupe: (0, (_useless || _load_useless()).default)("The dedupe command isn\'t necessary. `yarn install` will already dedupe."),\n' +
+    '  dlx: require("../../features/dlx.js")',
+});
+
+/**
  * Webpack modules that implement only the removed commands. They are not emitted into src/, so
  * they do not reach the esbuild bundle either (their only users in kept code were the registry
  * entries and loaders dropped above; the other login/tag users - publish, owner, team - are

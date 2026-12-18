@@ -4,6 +4,8 @@ This package is a locally rebuilt copy of Yarn Classic 1.22.22 (BSD-2-Clause, se
 bundled with esbuild from the npm tarball. It is not an official Yarn release.
 
 Changes from the official package:
+- added command: `yarn dlx <package[@version]> [binary] [...args]` runs a package binary
+  without adding it to the project (uses the global folder as its cache)
 - removed commands: access, login, logout, owner, publish, tag, team (they print a removal
   message and exit 1), and OTP support including the --otp option
 - Corepack support is removed (no packageManager check, no preinstall hook)

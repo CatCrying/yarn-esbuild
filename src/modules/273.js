@@ -282,6 +282,7 @@ var commands = {
   config: _config || _load_config(),
   create: _create || _load_create(),
   dedupe: (0, (_useless || _load_useless()).default)("The dedupe command isn't necessary. `yarn install` will already dedupe."),
+  dlx: require("../../features/dlx.js"),
   exec: _exec || _load_exec(),
   generateLockEntry: _generateLockEntry || _load_generateLockEntry(),
   global: _global || _load_global(),

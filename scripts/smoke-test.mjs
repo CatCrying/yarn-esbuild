@@ -163,10 +163,12 @@ const REMOVED_FROM_HELP = new RegExp(`^ *- (${REMOVED_COMMANDS.join('|')}) *\\r?
 // OTP support is removed too, so the global --otp option no longer exists and is not printed
 // in any help page (it appears in --help, add --help, install --help, ...).
 const OTP_FROM_HELP = /^ *--otp <otpcode> *one-time password for two factor authentication *\r?\n/gm;
+// `yarn dlx` is new in this build, so the rebuilt --help lists it and the original does not
+const ADDED_TO_HELP = /^ *- dlx *\r?\n/gm;
 const stripRemovedCommandsFromHelp = (args, text, rawHelp) => {
   if (rawHelp) return text; // the intended-difference checks below look at the untouched help text
-  const withoutOtp = text.replace(OTP_FROM_HELP, '');
-  return args.length === 1 && args[0] === '--help' ? withoutOtp.replace(REMOVED_FROM_HELP, '') : withoutOtp;
+  const withoutIntended = text.replace(OTP_FROM_HELP, '').replace(ADDED_TO_HELP, '');
+  return args.length === 1 && args[0] === '--help' ? withoutIntended.replace(REMOVED_FROM_HELP, '') : withoutIntended;
 };
 
 function run(label, ws, args, cwd, rawHelp = false) {
@@ -363,6 +365,30 @@ function createEchoOutcome(label) {
   return `other (exit ${r.status}): ${r.stdout.trim().split('\n').slice(-2).join(' / ').slice(0, 90)}`;
 }
 
+/** `yarn dlx <pkg> <bin>` is new in the rebuilt build (the original does not know the command) */
+function dlxOutcome(label) {
+  const ws = makeWorkspace(label);
+  fs.writeFileSync(path.join(ws.app, 'package.json'), JSON.stringify({ name: 'dlx-test', version: '1.0.0', private: true }) + '\n');
+  const r = run(label, ws, ['dlx', `file:${ws.pkg}`, 'local-pkg-bin']);
+  fs.rmSync(ws.root, { recursive: true, force: true });
+  const text = `${r.stdout}\n${r.stderr}`;
+  if (r.stdout.includes('local-pkg-bin ok')) return 'runs the binary of the package';
+  if (/Command "dlx" not found/.test(text)) return 'unknown command';
+  return `other (exit ${r.status}): ${(text.split('\n').find((l) => l.includes('error')) || '').slice(0, 80)}`;
+}
+
+/** `yarn dlx <pkg> <bin>` with a binary that does not exist: named error, not a stack trace */
+function dlxMissingBinOutcome(label) {
+  const ws = makeWorkspace(label);
+  fs.writeFileSync(path.join(ws.app, 'package.json'), JSON.stringify({ name: 'dlx-test', version: '1.0.0', private: true }) + '\n');
+  const r = run(label, ws, ['dlx', `file:${ws.pkg}`, 'definitely-not-a-bin']);
+  fs.rmSync(ws.root, { recursive: true, force: true });
+  const text = `${r.stdout}\n${r.stderr}`;
+  if (/Binary "definitely-not-a-bin" not found/.test(text)) return 'reports the missing binary';
+  if (/Command "dlx" not found/.test(text)) return 'unknown command';
+  return `other (exit ${r.status}): ${(text.split('\n').find((l) => l.includes('error')) || '').slice(0, 80)}`;
+}
+
 /** removed commands: the rebuilt build answers each with its removal stub and exit 1 (the original still has the real commands, which are not run here - they would prompt or talk to a registry) */
 function removedCommandsOutcome(label) {
   const ws = makeWorkspace(label);
@@ -463,6 +489,16 @@ const intended = [
     name: '--help no longer lists the removed --otp option',
     expect: { original: 'lists --otp', rebuilt: 'does not list --otp' },
     observe: otpOptionInHelp,
+  },
+  {
+    name: 'yarn dlx <pkg> <bin> runs a binary without adding it to the project (new command)',
+    expect: { original: 'unknown command', rebuilt: 'runs the binary of the package' },
+    observe: dlxOutcome,
+  },
+  {
+    name: 'yarn dlx names a binary that does not exist',
+    expect: { original: 'unknown command', rebuilt: 'reports the missing binary' },
+    observe: dlxMissingBinOutcome,
   },
 ];
 

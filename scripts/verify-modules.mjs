@@ -205,6 +205,18 @@ const INTENDED = {
 };
 const expected = (id) => (INTENDED[id] ? INTENDED[id](original[id]) : original[id]);
 
+// The rebuilt side can be normalized too, for things that are ADDED on purpose. Module 273 is
+// the commands registry and now also has `dlx` (a new command, features/dlx.js): it is removed
+// from the rebuilt shape before comparing, so every other command is still compared exactly.
+const INTENDED_REBUILT = {
+  273: (shape) => {
+    const copy = JSON.parse(JSON.stringify(shape));
+    delete copy.default.dlx;
+    return copy;
+  },
+};
+const actual = (id) => (INTENDED_REBUILT[id] ? INTENDED_REBUILT[id](rebuilt[id]) : rebuilt[id]);
+
 // --mangle renames identifiers, and esbuild's keepNames cannot restore the names of the helper
 // functions listed here (README: ข้อจำกัด). Only the NAME at these exact paths is excused;
 // everything else about the function (arity, own keys) is still compared, and the readable and
@@ -232,7 +244,7 @@ function excuseMangledRenames(id, originalShape, rebuiltShape) {
 }
 
 const mismatches = ids.filter(
-  (id) => JSON.stringify(expected(id)) !== JSON.stringify(excuseMangledRenames(id, original[id], rebuilt[id])),
+  (id) => JSON.stringify(expected(id)) !== JSON.stringify(excuseMangledRenames(id, original[id], actual(id))),
 );
 
 /** path of the first difference between two JSON values */
@@ -250,10 +262,10 @@ function firstDiff(a, b, where = '') {
 console.log(`load errors   original: ${loadErrors(original).length}   rebuilt: ${loadErrors(rebuilt).length}`);
 for (const id of loadErrors(original).slice(0, 10)) console.log(`  original ${id}: ${original[id].error}`);
 for (const id of loadErrors(rebuilt).slice(0, 10)) console.log(`  rebuilt  ${id}: ${rebuilt[id].error}`);
-const allowed = mangle ? [...Object.keys(INTENDED), ...Object.keys(MANGLED_RENAMES)] : Object.keys(INTENDED);
+const allowed = [...new Set([...Object.keys(INTENDED), ...Object.keys(INTENDED_REBUILT), ...(mangle ? Object.keys(MANGLED_RENAMES) : [])])];
 console.log(`export shapes identical: ${ids.length - mismatches.length}/${ids.length}   (intended differences allowed: module ${allowed.join(', ')})`);
 for (const id of mismatches.slice(0, 15)) {
-  const d = firstDiff(expected(id), excuseMangledRenames(id, original[id], rebuilt[id]));
+  const d = firstDiff(expected(id), excuseMangledRenames(id, original[id], actual(id)));
   console.log(`  MISMATCH module ${id} at ${d.where || '(root)'}`);
   console.log(`    original: ${JSON.stringify(d.a)}`);
   console.log(`    rebuilt : ${JSON.stringify(d.b)}`);

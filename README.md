@@ -58,6 +58,7 @@ scripts/test-url-shim.mjs   เทียบ shims/url.js กับโมดู�
 scripts/test-platform-filter.mjs  ทดสอบระบบกรอง os/cpu/libc (ใช้ scripts/fake-registry.mjs เป็น registry จำลอง)
 scripts/test-otp.mjs    ทดสอบเส้นทาง one-time password ใน NpmRegistry (โมดูล 84) แบบ unit ด้วย mock reporter/request manager
 features/platform-filter.js  ระบบกรอง os/cpu/libc: ข้ามการโหลดแพ็กเกจ optional ของแพลตฟอร์มอื่น (เขียนเอง)
+features/dlx.js         คำสั่ง yarn dlx: รัน binary ของแพ็กเกจโดยไม่ติดตั้งลงโปรเจกต์ (เขียนเอง, ลงทะเบียนในโมดูล 273)
 shims/url.js            โมดูล url ที่ทุก require("url") ใน bundle ใช้ (เขียนเอง ไม่ได้สร้างจาก extract)
 src/entry.js            จุดเริ่มต้น (= โมดูล 504 ของ webpack)
 src/runtime.js          ตัวแทน helper ของ webpack (__webpack_require__.d / .i)
@@ -86,6 +87,8 @@ dist/                   ผลลัพธ์ พร้อมใช้ (โค�
 10. ตัดคำสั่ง `login`, `logout`, `publish`, `owner`, `team`, `tag`, `access` ออกทั้งหมด: โมดูลที่ทำคำสั่งเหล่านี้
     (97, 297, 480, 491, 494, 496, 497) ไม่ถูก extract ออกมา และคำสั่งในทะเบียนกลายเป็น stub ที่แจ้งว่าถูกถอดออก
     พร้อมถอด OTP (one-time password) ทั้งหมด (ดูหัวข้อถัดไป) `whoami` ไม่ต้องตัดเพราะไม่มีอยู่ใน yarn 1.22.22 ตั้งแต่ต้น
+11. เพิ่มคำสั่งใหม่ `yarn dlx <pkg[@version]> [bin] [...args]` (ฟีเจอร์ใน `features/dlx.js`, ลงทะเบียนในโมดูล 273)
+    รัน binary ของแพ็กเกจโดยไม่เขียนอะไรลงโปรเจกต์ ใช้ global folder เป็น cache (ดูหัวข้อ "คำสั่งใหม่: yarn dlx")
 
 สคริปต์ extract จะหยุดพร้อมแจ้ง error ถ้าเจอรูปแบบที่ไม่รู้จัก (เช่น `__webpack_require__(ตัวแปร)` หรือ
 ตัวแปรชื่อ `require` รูปแบบอื่น) แทนที่จะ build ออกมาแบบพังเงียบ ๆ
@@ -151,6 +154,19 @@ retry ใน `NpmRegistry` (84), header `npm-otp`, การแปลง 401+OTP
 
 `npm test` มีเคสความต่างที่ตั้งใจยืนยันว่า build ใหม่พิมพ์ข้อความถอดออกและ exit 1 ครบทั้ง 7 คำสั่ง และ `--help`
 ไม่แสดงรายชื่อทั้ง 7 คำสั่ง ส่วนคำสั่งต้นฉบับไม่ได้ถูกนำมารันในเคสนี้เพราะหลายคำสั่งจะถามข้อมูลหรือคุยกับ registry
+
+### คำสั่งใหม่: yarn dlx
+
+`yarn dlx <pkg[@version]> [bin] [...args]` รัน binary ของแพ็กเกจโดยไม่เพิ่มลงโปรเจกต์ (เทียบเท่า `npx`
+หรือ `yarn dlx` ของ Yarn 2+) yarn 1.22.22 ไม่มีคำสั่งนี้ เดิมจะตกไปเป็น `yarn run dlx` แล้ว error
+
+- ติดตั้งแพ็กเกจลง global folder ด้วยโค้ดเดียวกับ `yarn global add` (เหมือน `yarn create`) แล้วรัน bin จาก bin folder
+  ของ global prefix ด้วย cwd ของโปรเจกต์เดิมและ environment แบบ lifecycle script
+- global folder ทำหน้าที่เป็น cache: รันซ้ำแพ็กเกจเดิมเร็ว และไม่มีอะไรถูกเขียนลงโปรเจกต์
+- ไม่ระบุ `bin` ได้ถ้าแพ็กเกจมี bin เดียว (หรือ bin เป็น string) ถ้ามีหลายตัวจะแจ้งรายชื่อให้เลือก
+- bin ที่ไม่รู้จักได้ error สั้น ๆ (`Binary "x" not found ...`) ไม่ใช่ stack trace
+- บน Windows ต่อบรรทัดคำสั่งแล้วรันผ่าน cmd.exe แบบเดียวกับ `yarn create`
+- `npm test` มีเคสยืนยันว่า build ใหม่รัน bin ได้จริงและต้นฉบับไม่รู้จักคำสั่ง
 
 ### Deprecation warning บน Node 24
 

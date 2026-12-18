@@ -120282,6 +120282,96 @@ var require__1004 = __commonJS({
   }
 });
 
+// features/dlx.js
+var require_dlx = __commonJS({
+  "features/dlx.js"(exports2, module2) {
+    "use strict";
+    var fs = require("fs");
+    var path = require("path");
+    var errors = require__531();
+    var child = require__666();
+    var lifecycle = require__754();
+    var globalCli = require__753();
+    var { normalizePattern } = require__628();
+    var USAGE = "Usage: yarn dlx <package[@version]> [binary] [...args]";
+    function manifestOf(config, spec, projectCwd) {
+      const candidates = [path.join(config.globalFolder, "node_modules", normalizePattern(spec).name, "package.json")];
+      for (const prefix of ["file:", "link:"]) {
+        if (!spec.startsWith(prefix)) continue;
+        const target = spec.slice(prefix.length);
+        candidates.push(path.resolve(projectCwd, target, "package.json"), path.resolve(config.globalFolder, target, "package.json"));
+      }
+      for (const file of candidates) {
+        try {
+          return JSON.parse(fs.readFileSync(file, "utf8"));
+        } catch (_) {
+        }
+      }
+      return null;
+    }
+    __name(manifestOf, "manifestOf");
+    function binariesOf(manifest) {
+      if (!manifest) return [];
+      if (typeof manifest.bin === "string") {
+        return [{ name: manifest.name.replace(/^@[^/]+\//, ""), path: manifest.bin }];
+      }
+      return Object.keys(manifest.bin || {}).map((name) => ({ name, path: manifest.bin[name] }));
+    }
+    __name(binariesOf, "binariesOf");
+    async function run(config, reporter, flags, args) {
+      const spec = args[0];
+      if (!spec || spec.startsWith("-")) {
+        throw new errors.MessageError(USAGE);
+      }
+      const requestedBinary = args[1];
+      const rest = args.slice(2);
+      const projectCwd = config.cwd;
+      await globalCli.run(config, reporter, {}, ["add", spec]);
+      const manifest = manifestOf(config, spec, projectCwd);
+      const name = manifest ? manifest.name : normalizePattern(spec).name;
+      const binaries = binariesOf(manifest);
+      const available = binaries.map((b) => b.name).join(", ") || "(none)";
+      let binary = requestedBinary;
+      if (!binary) {
+        if (binaries.length !== 1) {
+          throw new errors.MessageError(
+            binaries.length === 0 ? `${name} has no binary; nothing to run (binaries: ${available})` : `${name} has ${binaries.length} binaries, say which one: ${available}
+${USAGE}`
+          );
+        }
+        binary = binaries[0].name;
+      }
+      const binFolder = await globalCli.getBinFolder(config, {});
+      const command = path.resolve(binFolder, binary);
+      let commandExists = false;
+      try {
+        commandExists = fs.existsSync(command);
+      } catch (_) {
+      }
+      if (!commandExists) {
+        throw new errors.MessageError(`Binary "${binary}" not found in ${binFolder} (binaries of ${name}: ${available})`);
+      }
+      const env = await lifecycle.makeEnv("dlx", projectCwd, config);
+      if (process.platform === "win32") {
+        await child.spawn([command].concat(rest).join(" "), [], { stdio: "inherit", shell: true, env });
+      } else {
+        await child.spawn(command, rest, { stdio: "inherit", env });
+      }
+    }
+    __name(run, "run");
+    function setFlags(commander) {
+      commander.description("Runs a binary from a package without adding it to the project (like npx).");
+      commander.usage("dlx <package[@version]> [binary] [...args]");
+    }
+    __name(setFlags, "setFlags");
+    function hasWrapper() {
+      return true;
+    }
+    __name(hasWrapper, "hasWrapper");
+    module2.exports = { run, setFlags, hasWrapper };
+  }
+});
+
 // src/modules/273.js
 var require__1005 = __commonJS({
   "src/modules/273.js"(exports2) {
@@ -120511,6 +120601,7 @@ var require__1005 = __commonJS({
       config: _config || _load_config(),
       create: _create || _load_create(),
       dedupe: (0, (_useless || _load_useless()).default)("The dedupe command isn't necessary. `yarn install` will already dedupe."),
+      dlx: require_dlx(),
       exec: _exec || _load_exec(),
       generateLockEntry: _generateLockEntry || _load_generateLockEntry(),
       global: _global || _load_global(),
