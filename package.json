@@ -4,6 +4,7 @@
   "private": true,
   "description": "yarn 1.22.22 (taken from the npm registry) rebuilt with Rolldown",
   "license": "BSD-2-Clause",
+  
   "engines": {
     "node": ">=18"
   },
