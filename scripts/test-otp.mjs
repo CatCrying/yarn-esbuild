@@ -14,12 +14,13 @@
  *
  *   node scripts/test-otp.mjs
  */
-import { build } from 'esbuild';
+import { rolldown } from 'rolldown';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { builtinModules } from 'node:module';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -100,18 +101,23 @@ scenarioChallengePropagates()
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yarn-otp-test-'));
 try {
-  const harness = await build({
-    stdin: { contents: HARNESS, resolveDir: ROOT, sourcefile: 'otp-harness.js' },
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    target: 'node12',
-    keepNames: true,
-    write: false,
-    logLevel: 'silent',
-  });
   const file = path.join(tmp, 'otp-harness.cjs');
-  fs.writeFileSync(file, harness.outputFiles[0].text);
+  const harnessEntry = path.join(ROOT, '.test-otp-harness-entry.js');
+  fs.writeFileSync(harnessEntry, HARNESS);
+  try {
+    const harnessBundle = await rolldown({
+      input: harnessEntry,
+      external: (id) => builtinModules.includes(id.replace(/^node:/, '')),
+      onwarn(warning, warn) {
+        if (warning.code === 'CIRCULAR_DEPENDENCY') return;
+        warn(warning);
+      },
+      logLevel: 'silent',
+    });
+    await harnessBundle.write({ file, format: 'cjs' });
+  } finally {
+    fs.rmSync(harnessEntry, { force: true });
+  }
   const run = spawnSync(process.execPath, [file], { encoding: 'utf8', cwd: tmp });
   if (run.status !== 0) throw new Error(`otp harness failed:\n${run.stderr}`);
   const results = JSON.parse(run.stdout);

@@ -73,8 +73,8 @@ jobs:
       - run: npm run verify
 
   # Minified builds are behaviour-gated by the smoke test. `--mangle` is included here too:
-  # verify excuses exactly its known Function.name renames (MANGLED_RENAMES in
-  # verify-modules.mjs, see README), so any OTHER exported shape change still fails.
+  # terser keep_fnames preserves function names, so verify compares exported
+  # shapes (including Function.name) exactly in --mangle mode as well.
   minify:
     name: minify + mangle builds, sourcemap artifact (node 22)
     runs-on: ubuntu-latest

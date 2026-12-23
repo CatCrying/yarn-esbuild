@@ -8,3 +8,4 @@ vendor/
 # alternative build outputs (the readable dist/ is the shipped one)
 dist-min/
 dist-mangle/
+dist-sourcemap/

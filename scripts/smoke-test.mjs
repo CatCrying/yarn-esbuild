@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * smoke-test.mjs - run the same yarn commands with the ORIGINAL build (vendor/package, from the
- * npm tarball) and with the REBUILT one (dist/, from esbuild) and compare the results:
+ * npm tarball) and with the REBUILT one (dist/, from Rolldown) and compare the results:
  * exit code, stdout, stderr, package.json, yarn.lock and the file tree of node_modules.
  *
  *   node scripts/smoke-test.mjs                run the offline suite (local file: package, no network needed)

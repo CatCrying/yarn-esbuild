@@ -1,9 +1,12 @@
-# yarn 1.22.22 → build ใหม่ด้วย esbuild
+# yarn 1.22.22 → build ใหม่ด้วย Rolldown
 
 [![CI](https://github.com/CatCrying/yarn-esbuild/actions/workflows/ci.yml/badge.svg)](https://github.com/CatCrying/yarn-esbuild/actions/workflows/ci.yml)
 
-โปรเจกต์นี้ build `yarn` (Yarn Classic 1.22.22) ใหม่ด้วย esbuild โดยใช้โค้ดจาก **npm registry เท่านั้น**
+โปรเจกต์นี้ build `yarn` (Yarn Classic 1.22.22) ใหม่โดยใช้โค้ดจาก **npm registry เท่านั้น**
 (`npm pack yarn@1.22.22` จาก `https://registry.npmjs.org/`) ไม่มีการดึงอะไรจาก GitHub
+ตัวรวมไฟล์คือ **Rolldown** (native CJS/JSON resolution ในตัว ไม่ต้องใช้ plugin เพิ่ม)
+และ terser สำหรับ minify/mangle แบบ post-process (เคยลองเขียน bundler เองบน TypeScript 6
+API และ Rollup มาก่อน แต่สลับมาใช้ Rolldown แทนแล้ว)
 
 ## ต้องรู้ก่อน: "เขียนใหม่" ในที่นี้หมายถึงอะไร
 
@@ -11,7 +14,7 @@
 ที่ webpack build เสร็จแล้ว (1,039 โมดูล, ~5.1 MB) จึงทำได้ 2 ขั้น:
 
 1. `scripts/extract.mjs` แตก bundle กลับเป็นไฟล์ CommonJS หนึ่งไฟล์ต่อหนึ่งโมดูล (`src/modules/<id>.js`)
-2. `build.mjs` ให้ esbuild รวมไฟล์เหล่านั้นเป็น `dist/lib/cli.js` ใหม่
+2. `build.mjs` ให้ Rolldown รวมไฟล์เหล่านั้นเป็น `dist/lib/cli.js` ใหม่
 
 ชื่อไฟล์เป็นเลข id ของ webpack ไม่ใช่ชื่อเดิม เพราะชื่อไฟล์เดิม คอมเมนต์ และ type annotation ถูกลบไปตั้งแต่
 ตอนที่ทีม yarn build เอง กู้คืนจาก npm ไม่ได้
@@ -19,20 +22,20 @@
 ## วิธีใช้
 
 ```sh
-npm install              # esbuild + acorn (จาก npm registry)
+npm install              # rolldown + terser + acorn (จาก npm registry)
 npm run fetch            # ดึง yarn@1.22.22 จาก registry.npmjs.org -> vendor/
 npm run extract          # แตก bundle -> src/ และ static/
-npm run build            # esbuild -> dist/
+npm run build            # Rolldown -> dist/
 
 node dist/bin/yarn.js --version
 ```
 
-ตอน build จะเห็น `⚠️` ข้างขนาดไฟล์ — esbuild ใส่ให้ไฟล์ผลลัพธ์ที่ใหญ่เกิน ~1 MB ไม่ใช่ warning ของโค้ด
+ตอน build จะไม่พิมพ์ warning ขนาดไฟล์ (ต่างจาก esbuild เดิมที่เตือนไฟล์เกิน ~1 MB)
 
 | คำสั่ง | ทำอะไร |
 | --- | --- |
-| `npm run build:min` | minify whitespace/syntax (ไม่แตะชื่อตัวแปร) ~3.4 MB |
-| `npm run build:mangle` | minify + เปลี่ยนชื่อตัวแปร ~2.4 MB (ดูข้อจำกัดด้านล่าง) |
+| `npm run build:min` | Rolldown + terser minify (ไม่เปลี่ยนชื่อตัวแปร) ~3.2 MB |
+| `npm run build:mangle` | Rolldown + terser minify และเปลี่ยนชื่อตัวแปร ~2.5 MB (terser ตั้ง `keep_fnames` ให้ชื่อฟังก์ชันคงเดิม ดูข้อจำกัดด้านล่าง) |
 | `npm test` | รันคำสั่ง yarn ชุดเดียวกันกับของเดิมและของใหม่ แล้วเทียบผล (ไม่ต้องใช้เน็ต) และตรวจความต่างที่ตั้งใจจากการตัด Corepack |
 | `npm run test:online` | เหมือนข้างบน + ขั้นตอนที่คุยกับ registry (`add`, `info`, `audit` ...) |
 | `npm run test:url` | เทียบ `shims/url.js` กับโมดูล `url` ของ Node: ผลลัพธ์ต้องเหมือนกัน และต้องไม่มี DEP0169 |
@@ -49,11 +52,11 @@ node dist/bin/yarn.js --version
 .github/workflows/ci.yml  CI: ชุด offline บน Node 22/24/26 บน Linux/macOS (18/20 แยกเป็น job experimental เพราะ EOL),
                         build แบบ minify/mangle + sourcemap artifact, Alpine (musl), Windows และ aggregate check `ci-ok`
 .github/dependabot.yml  อัปเดต action เวอร์ชันและ devDependencies เดือนละครั้ง
-build.mjs               ตั้งค่า esbuild + ประกอบโฟลเดอร์ dist/ (ปฏิเสธ --outdir ที่เป็น root หรือ ancestor ของโปรเจกต์ และตรวจ bundle ว่าไม่มีโค้ดคำสั่งที่ตัดเหลืออยู่)
+build.mjs               ประกอบโฟลเดอร์ dist/ ด้วย Rolldown (ปฏิเสธ --outdir ที่เป็น root หรือ ancestor ของโปรเจกต์ และตรวจ bundle ว่าไม่มีโค้ดคำสั่งที่ตัดเหลืออยู่)
 scripts/fetch.mjs       ดึง tarball จาก registry (เฉพาะ yarn@1.22.22 ที่กฎใน extract.mjs ผูกไว้)
 scripts/extract.mjs     แตก webpack bundle เป็นโมดูล
 scripts/smoke-test.mjs  เทียบผลคำสั่ง yarn: ของเดิม vs ของใหม่
-scripts/verify-modules.mjs  โหลดทุกโมดูลแล้วเทียบ exports (derive ชุด id จาก bundle ต้นฉบับ ไม่ใช่จากไฟล์ที่ emit)
+scripts/verify-modules.mjs  โหลดทุกโมดูลแล้วเทียบ exports (derive ชุด id จาก bundle ต้นฉบับด้วย acorn ไม่ใช่จากไฟล์ที่ emit; harness ฝั่ง rebuilt bundle ด้วย Rolldown)
 scripts/test-url-shim.mjs   เทียบ shims/url.js กับโมดูล url ของ Node
 scripts/test-platform-filter.mjs  ทดสอบระบบกรอง os/cpu/libc (ใช้ scripts/fake-registry.mjs เป็น registry จำลอง)
 scripts/test-otp.mjs    ทดสอบเส้นทาง one-time password ใน NpmRegistry (โมดูล 84) แบบ unit ด้วย mock reporter/request manager
@@ -77,7 +80,7 @@ dist/                   ผลลัพธ์ พร้อมใช้ (โค�
 3. แก้ 1 จุดในโมดูล entry (504): `__webpack_require__.c[__webpack_require__.s] === module` → `true`
    เพื่อให้การโหลด `lib/cli.js` เริ่มรัน yarn เองเหมือนต้นฉบับ (`yarn-path`, `node lib/cli.js` ยังใช้ได้)
 4. ลบ `var require;` ที่ webpack ทิ้งไว้ในโมดูล 799 และ 803 (js-yaml) เพราะมันบัง `require` จริง
-5. `keepNames: true` เพราะ esbuild เติมเลขต่อท้ายชื่อที่ซ้อนกัน (`Subscriber` → `Subscriber2`)
+5. Rolldown scope-hoist โมดูลเข้า scope เดียวและเปลี่ยนชื่อ symbol ที่ซ้อนกันด้วยเลขต่อท้าย (`Subscriber` → `Subscriber2`) แบบเดียวกับ esbuild; ชื่อฟังก์ชันคงไว้ในโหมด mangle ด้วย terser `keep_fnames`
 6. `dist/package.json`: `engines.node` เป็น `>=12` ตามค่า `target` ใน `build.mjs`
 7. ตัด Corepack ออกทั้งหมด (ดูหัวข้อถัดไป)
 8. แก้ที่ต้นเหตุของ DeprecationWarning 2 รหัสที่ Node 24 พิมพ์จากโค้ดของ yarn เอง: `DEP0190` ใน `yarn create` (โมดูล 483)
@@ -126,7 +129,7 @@ dist/                   ผลลัพธ์ พร้อมใช้ (โค�
 
 stub ใช้กลไก `useless` ตัวเดียวกับที่ yarn ใช้กับ `dedupe` / `lockfile` / `prune` (โมดูล 479) จึงไม่แสดงใน
 `yarn --help` และ `yarn <cmd> --help` แสดงหน้า help ของ stub (ว่าง) แทนที่จะรันคำสั่งจริง
-ขนาดไฟล์ผลลัพธ์ลดลงจาก 5,196 KB (ต้นฉบับ) เหลือ 5,014 KB (readable build ที่วัดในเครื่องที่ใช้ตัด)
+ขนาดไฟล์ผลลัพธ์ (readable build ด้วย Rolldown) อยู่ที่ ~4,543 KB เทียบต้นฉบับ 5,196 KB
 
 **OTP (one-time password) ถูกถอดออกทั้งหมดด้วย** หลังตัด `yarn login` แล้ว ไม่มีอะไรตั้งค่า OTP ได้จริง (`--otp`
 เดิมเก็บลง `Config.otp` แต่ไม่มีโค้ดอ่านค่านี้แล้ว) กฎ `OTP:` ใน `REMOVALS` จึงตัดครบทุกจุด: branch ที่ถามรหัสและ
@@ -250,7 +253,9 @@ legacy parser จึงยังเป็นตัวที่ใช้อยู
   ส่วน `npm run test:online` (31 ขั้นตอน + 11 เคส; 30 ขั้นตอนบนเครื่องที่ไม่มี `/usr/bin/env` เพราะขั้น `create vite` ถูกข้าม)
   ผ่านบน Node 22 และ 24 ทั้ง build ปกติ, `--minify` และ `--mangle`
   โดยเทียบ exit code, stdout, stderr, `yarn.lock`, `package.json` และโครงไฟล์ใน `node_modules` กับของต้นฉบับ
-- `npm run verify`: โหลดครบ 1,008 โมดูลโดยไม่มี error และรูปร่าง exports ตรงกัน 1,008/1,008 (ปกติและ `--minify`; โมดูล 438 ตั้งใจให้ไม่มีฟิลด์ `packageManager`;
+  หลังสลับ bundler มาเป็น Rolldown + terser (readable/minify/mangle/sourcemap) และพอร์ต `verify` มาใช้ Rolldown
+  ชุดเดียวกันผ่านครบอีกครั้งบน Node 26.15.1 (offline 25/25 ทั้งสามโหมด + online 30/30 บน Android/Termux)
+- `npm run verify`: โหลดครบ 1,008 โมดูลโดยไม่มี error และรูปร่าง exports ตรงกัน 1,008/1,008 (ปกติ, `--minify` และ `--mangle`; ชื่อฟังก์ชันที่ terser ทิ้งในโหมด minify ถูกยกเว้นแบบเจาะจง และชื่อ `_NN` ที่ bundler เคยสร้างถูก normalize; โมดูล 438 ตั้งใจให้ไม่มีฟิลด์ `packageManager`;
   โมดูลของคำสั่งที่ตัดออก 7 ตัวไม่ถูก emit จึงไม่อยู่ในจำนวนนี้)
 - ใช้งานได้ทั้งแบบติดตั้งผ่าน `npm install`, แบบไฟล์ `cli.js` ไฟล์เดียว และแบบ `yarn-path` ใน `.yarnrc`
 - Node 24 พิมพ์ DeprecationWarning จากโค้ด yarn เอง (หัวข้อด้านบน) สคริปต์ทดสอบจึงตัดบรรทัดเหล่านั้นออกจากข้อความที่เทียบ
@@ -274,18 +279,19 @@ legacy parser จึงยังเป็นตัวที่ใช้อยู
   ส่วน `engines` ของโปรเจกต์คือ `>=18` เพราะโค้ดยังรันได้บน 18/20 แม้ CI จะไม่ gate)
 - แพ็กเกจผลลัพธ์ยังใช้ชื่อและเวอร์ชัน `yarn@1.22.22` (และ `yarn --version` รายงาน 1.22.22 จาก manifest ที่ฝังใน bundle
   ซึ่ง build ไม่ได้แก้) ถ้าจะติดตั้งคู่กับ yarn จริงหรือ publish เอง ควรแก้ชื่อ/เวอร์ชันใน `dist/package.json` ก่อน
-- `build:mangle` ทำให้ `Function.name` ต่างจากต้นฉบับ 5 จุด: ฟังก์ชัน bound หนึ่งตัวที่โมดูล 92 export เป็น
-  `read` / `readPartial` / `readType` และฟังก์ชันช่วยเหลืออีกสองตัว (`wrapper` ในโมดูล 134 กับ 745)
-  เพราะ `keepNames` ของ esbuild ใส่ชื่อกลับไม่ได้กับ function declaration ที่อยู่หลัง `return`
-  (ชื่อใหม่เปลี่ยนทุกครั้งที่ bundle เปลี่ยน) `scripts/verify-modules.mjs` จึงยกเว้นเฉพาะ "ชื่อ" ที่ path เหล่านั้น
-  (`MANGLED_RENAMES`) แต่ยังเทียบ arity/keys และชื่อทุกตัวใน build ปกติ/`--minify`
-  CI gate ทั้ง smoke test (พฤติกรรม) และ `verify --mangle` (รูปร่าง) ของ build นี้
+- `build:mangle` ใช้ terser เปลี่ยนชื่อตัวแปร (Rolldown scope-hoist โมดูลเข้า scope เดียวอยู่แล้ว
+  และเปลี่ยนชื่อ symbol ที่ซ้อนกันด้วยเลขต่อท้ายแบบเดียวกับ esbuild) โดยตั้ง `keep_fnames`
+  ให้ชื่อฟังก์ชันคงเดิมมากที่สุด แต่ฟังก์ชัน anonymous ที่ชื่อมาจาก inference บางตัวอาจเสียชื่อในโหมด
+  minify (`verify` จึงยกเว้นเฉพาะจุดนั้นในโหมด minify/mangle)
+  ขนาด mangle อยู่ที่ ~2.5 MB ใกล้เคียง esbuild
+  เดิม (~2.4 MB) ส่วน readable build ของ Rolldown ตัดคอมเมนต์ส่วนใหญ่ทิ้งเหมือน esbuild (เล็กกว่าต้นฉบับ)
+  CI gate ทั้ง smoke test และ `verify --mangle` ของ build นี้เหมือนเดิม
   ถ้าไม่แน่ใจให้ใช้ `build` หรือ `build:min`
 - ระบบกรอง os/cpu/libc: เครื่องทดสอบในเครื่องเป็น glibc ส่วนฝั่ง musl มีทั้งหน่วยทดสอบกฎการจับคู่
   และ job Alpine ใน CI สำหรับรันจริงบน musl (ผลครั้งแรกขึ้นกับ CI run นั้น) และ registry ส่วนตัวที่ไม่มี
   endpoint รายเวอร์ชันจะได้พฤติกรรมเดิม (โหลดทั้งหมด) ซึ่งยังถูกต้อง
 - dependencies ที่ฝังอยู่ใน bundle เป็นของ yarn 1.22.22 ตามต้นฉบับ ไม่ถูกอัปเดตตาม upstream:
-  การ rebuild ด้วย esbuild เปลี่ยนเครื่องมือรวมไฟล์เท่านั้น ไม่ได้ patch ช่องโหว่หรือบั๊กในไลบรารีที่ฝังอยู่
+  การ rebuild ด้วย Rolldown เปลี่ยนเครื่องมือรวมไฟล์เท่านั้น ไม่ได้ patch ช่องโหว่หรือบั๊กในไลบรารีที่ฝังอยู่
   สิ่งที่ระบุได้เกี่ยวกับ dependency เหล่านี้อยู่ใน `EMBEDDED-DEPENDENCIES.md` (สร้างใหม่ด้วย
   `node scripts/list-embedded-deps.mjs --write`) ใช้เป็นจุดเริ่มต้นเวลาไล่ security advisory
 - นี่ไม่ใช่ build ทางการของ Yarn และไม่มี source map กลับไปที่ซอร์สต้นฉบับ

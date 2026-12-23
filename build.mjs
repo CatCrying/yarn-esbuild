@@ -1,18 +1,24 @@
 #!/usr/bin/env node
 /**
- * build.mjs - bundle src/entry.js with esbuild and assemble a runnable copy of the
- * yarn package in dist/ (same layout as the npm tarball).
+ * build.mjs - bundle src/entry.js and assemble a runnable copy of the yarn
+ * package in dist/ (same layout as the npm tarball).
+ *
+ * The bundler is Rolldown (native CommonJS/JSON resolution, no plugins needed
+ * for these CommonJS sources); --minify/--mangle post-process with terser (mangle keeps function names,
+ * like the keepNames behaviour the old esbuild build relied on).
  *
  *   node build.mjs               readable build
- *   node build.mjs --minify      minify whitespace + syntax, identifiers untouched (safe)
- *   node build.mjs --mangle      --minify plus identifier mangling (smallest; see README for the caveat)
+ *   node build.mjs --minify      terser minify without mangling (safe)
+ *   node build.mjs --mangle      terser minify + identifier mangling (smallest)
  *   node build.mjs --sourcemap   also write dist/lib/cli.js.map
  *   node build.mjs --outdir=dir  write somewhere other than dist/
  */
-import { build } from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
+import { builtinModules } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { rolldown } from 'rolldown';
+import { minify as terserMinify } from 'terser';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.join(ROOT, 'src');
@@ -24,6 +30,12 @@ const minify = flags.has('--minify') || mangle;
 const sourcemap = flags.has('--sourcemap');
 const outdirArg = process.argv.find((a) => a.startsWith('--outdir='));
 const DIST = path.resolve(ROOT, outdirArg ? outdirArg.slice('--outdir='.length) : 'dist');
+// Fail loudly if an old invocation still asks for the removed bundlers.
+const bundlerArg = process.argv.find((a) => a.startsWith('--bundler='));
+if (bundlerArg) {
+  console.error(`unknown bundler "${bundlerArg.slice('--bundler='.length)}": this build only uses Rolldown`);
+  process.exit(1);
+}
 
 // DIST is deleted recursively below, so refuse anything that could eat the project (or more):
 // the project root itself, the filesystem root, or any ancestor of the project root
@@ -33,7 +45,7 @@ if (DIST === ROOT || path.parse(DIST).root === DIST || ROOT.startsWith(DIST + pa
   process.exit(1);
 }
 
-/** Oldest Node.js whose syntax esbuild may emit. Raise/lower it here. */
+/** Node floor recorded in dist/package.json engines (the bundler preserves the sources' syntax level; raise/lower here). */
 const NODE_TARGET = 'node12';
 
 if (!fs.existsSync(path.join(SRC, 'entry.js')) || !fs.existsSync(STATIC)) {
@@ -45,27 +57,39 @@ if (!fs.existsSync(path.join(SRC, 'entry.js')) || !fs.existsSync(STATIC)) {
 fs.rmSync(DIST, { recursive: true, force: true });
 fs.cpSync(STATIC, DIST, { recursive: true });
 
-const result = await build({
-  entryPoints: [path.join(SRC, 'entry.js')],
-  outfile: path.join(DIST, 'lib', 'cli.js'),
-  bundle: true,
-  platform: 'node', // node builtins stay external
-  format: 'cjs',
-  target: NODE_TARGET,
-  charset: 'utf8',
-  banner: { js: '#!/usr/bin/env node' },
-  legalComments: 'eof',
-  ...(minify ? { minifyWhitespace: true, minifySyntax: true, minifyIdentifiers: mangle } : {}),
-  // esbuild renames shadowed symbols (class Foo -> Foo2); keepNames restores Function.name so the
-  // names that yarn (and its stack traces) see are the original ones
-  keepNames: true,
-  sourcemap,
-  metafile: true,
-  logLevel: 'info',
-  // module 457 (a third-party helper inside yarn) contains `!strings instanceof Array`, a latent
-  // bug that is part of the code yarn ships. Behaviour is kept identical, so do not nag about it.
-  logOverride: { 'suspicious-boolean-not': 'silent' },
+const bundle = await rolldown({
+  input: path.join(SRC, 'entry.js'),
+  external: (id) => builtinModules.includes(id.replace(/^node:/, '')),
+  onwarn(warning, warn) {
+    if (warning.code === 'CIRCULAR_DEPENDENCY') return;
+    warn(warning);
+  },
+  logLevel: 'silent',
 });
+const writeResult = await bundle.write({
+  file: path.join(DIST, 'lib', 'cli.js'),
+  format: 'cjs',
+  banner: '#!/usr/bin/env node',
+  sourcemap,
+  exports: 'named',
+});
+if (minify) {
+  const outfile = path.join(DIST, 'lib', 'cli.js');
+  const terserResult = await terserMinify(fs.readFileSync(outfile, 'utf8'), {
+    compress: {},
+    keep_fnames: true,
+    mangle: mangle ? { keep_fnames: true } : false,
+    format: { comments: /@license|@preserve|@copyright/i },
+    sourceMap: sourcemap
+      ? { content: fs.readFileSync(`${outfile}.map`, 'utf8'), url: `${path.basename(outfile)}.map` }
+      : false,
+  });
+  if (terserResult.error) throw terserResult.error;
+  fs.writeFileSync(outfile, terserResult.code);
+  if (sourcemap && terserResult.map) fs.writeFileSync(`${outfile}.map`, terserResult.map);
+}
+const inputsBundled = Object.keys(writeResult.output[0].modules ?? {}).length;
+const bundlerLabel = mangle ? 'rolldown + terser (minified + mangled)' : minify ? 'rolldown + terser (minified)' : 'rolldown';
 
 // executable bits
 for (const rel of ['bin/yarn', 'bin/yarnpkg', 'bin/yarn.js', 'lib/cli.js']) {
@@ -89,10 +113,10 @@ fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
 // commands this build removes. Ship a short note about this build instead.
 fs.writeFileSync(
   path.join(DIST, 'README.md'),
-  `# yarn 1.22.22 - local rebuild (esbuild)
+  `# yarn 1.22.22 - local rebuild (rolldown)
 
 This package is a locally rebuilt copy of Yarn Classic 1.22.22 (BSD-2-Clause, see LICENSE),
-bundled with esbuild from the npm tarball. It is not an official Yarn release.
+bundled from the extracted sources with ${bundlerLabel}. It is not an official Yarn release.
 
 Changes from the official package:
 - added command: \`yarn dlx <package[@version]> [binary] [...args]\` runs a package binary
@@ -112,7 +136,12 @@ To install this next to a real yarn, rename the package (and/or its version) in 
 // scripts/extract.mjs) must be gone - their distinctive strings must not appear, and each
 // "has been removed" stub must be present. This fails the build here, at the source, rather
 // than only turning up later in smoke-test.mjs.
-const bundleText = fs.readFileSync(path.join(DIST, 'lib', 'cli.js'), 'utf8');
+// Rolldown keeps source comments in readable builds, and the extracted sources carry
+// `/* [removed by scripts/extract.mjs: ...] */` notes naming the markers - scrub those
+// notes first so the audit checks code, not comments.
+const bundleText = fs
+  .readFileSync(path.join(DIST, 'lib', 'cli.js'), 'utf8')
+  .replace(/\/\* \[removed by scripts\/extract\.mjs:[^*]*\*\//g, '');
 const REMOVED_MARKERS = [
   'Stores registry username and email.', // login setFlags (module 97)
   'Clears registry username and email.', // logout setFlags (module 491)
@@ -139,6 +168,6 @@ if (foundMarkers.length || missingStubs.length) {
 const kb = (file) => `${(fs.statSync(file).size / 1024).toFixed(0)} KB`;
 const original = path.join(ROOT, 'vendor', 'package', 'lib', 'cli.js');
 console.log('');
-console.log(`inputs bundled : ${Object.keys(result.metafile.inputs).length}`);
-console.log(`${path.relative(ROOT, path.join(DIST, 'lib', 'cli.js'))}: ${kb(path.join(DIST, 'lib', 'cli.js'))}${mangle ? ' (minified + mangled)' : minify ? ' (minified)' : ''}`);
+console.log(`inputs bundled : ${inputsBundled}`);
+console.log(`${path.relative(ROOT, path.join(DIST, 'lib', 'cli.js'))}: ${kb(path.join(DIST, 'lib', 'cli.js'))} (${bundlerLabel})`);
 if (fs.existsSync(original)) console.log(`original cli.js: ${kb(original)}`);

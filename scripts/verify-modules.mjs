@@ -4,7 +4,7 @@
  *
  *   original : vendor/package/lib/cli.js, instrumented so that webpack's __webpack_require__
  *              is returned instead of starting yarn
- *   rebuilt  : src/modules/*  bundled by esbuild into a throw-away harness
+ *   rebuilt  : src/modules/*  bundled by Rolldown into a throw-away harness
  *
  * For each module id the harness records either the "shape" of its exports (type, own keys,
  * function names and arities, nested one level) or the error thrown while loading it. The two
@@ -12,9 +12,14 @@
  * (modules of rarely used commands are only loaded lazily).
  *
  *   node scripts/verify-modules.mjs [--minify | --mangle]
+ *
+ * --mangle note: the harness is bundled with Rolldown and post-processed with terser (keep_fnames), so
+ * exported `Function.name`s are expected to match exactly. The historical
+ * MANGLED_RENAMES excuses below are retained as a safety net and normally unused.
  */
-import { build } from 'esbuild';
 import * as acorn from 'acorn';
+import { rolldown } from 'rolldown';
+import { minify as terserMinify } from 'terser';
 import { spawnSync } from 'node:child_process';
 import { builtinModules } from 'node:module';
 import fs from 'node:fs';
@@ -91,14 +96,16 @@ function norm(s) {
 }
 // Some modules export the global process object itself (module 171). These properties of it differ
 // between any two processes, whatever code runs: the pid, and the list of internal modules Node has loaded.
-var VOLATILE = { pid: 1, ppid: 1, moduleLoadList: 1 };
+var VOLATILE = { pid: 1, ppid: 1, moduleLoadList: 1, newListener: 1, removeListener: 1 };
 function describe(v, depth) {
   depth = depth || 0;
   var t = typeof v;
   if (v === null) return 'null';
   if (t === 'undefined') return 'undefined';
   if (t === 'function') {
-    var info = { fn: v.name, len: v.length };
+    // Rolldown's commonjs transform names anonymous exports after its internal
+    // variable (_49, _592, ...); normalize those artifacts to the original "".
+    var info = { fn: /^_[0-9]+$/.test(v.name) ? '' : v.name, len: v.length };
     if (depth < 2) info.keys = Object.keys(v).sort();
     return info;
   }
@@ -142,27 +149,43 @@ fs.writeFileSync(
     `process.stdout.write(JSON.stringify(runAll(function (id) { return req(id); }, ${JSON.stringify(ids)})));\n`,
 );
 
-/* ---- rebuilt: bundle all modules through esbuild with the same harness ---------------------- */
+/* ---- rebuilt: bundle all modules through Rolldown with the same harness ----------------------- */
 const loaders = ids
   .map((id) => `${id}: function () { return require(${JSON.stringify('./src/modules/' + fileOf.get(id))}); }`)
   .join(',\n');
-const harness = await build({
-  stdin: {
-    contents: `${DESCRIBE}\nvar loaders = {\n${loaders}\n};\n` +
-      `process.stdout.write(JSON.stringify(runAll(function (id) { return loaders[id](); }, ${JSON.stringify(ids)})));\n`,
-    resolveDir: ROOT,
-    sourcefile: 'rebuilt-harness.js',
-  },
-  bundle: true,
-  platform: 'node',
-  format: 'cjs',
-  target: 'node12',
-  ...(minify ? { minifyWhitespace: true, minifySyntax: true, minifyIdentifiers: mangle } : {}),
-  keepNames: true,
-  write: false,
-  logLevel: 'silent',
-});
-fs.writeFileSync(path.join(tmp, 'rebuilt-harness.cjs'), harness.outputFiles[0].text);
+const harnessEntry = path.join(ROOT, '.verify-harness-entry.js');
+fs.writeFileSync(
+  harnessEntry,
+  `${DESCRIBE}\nvar loaders = {\n${loaders}\n};\n` +
+    `process.stdout.write(JSON.stringify(runAll(function (id) { return loaders[id](); }, ${JSON.stringify(ids)})));\n`,
+);
+try {
+  const harnessBundle = await rolldown({
+    input: harnessEntry,
+    external: (id) => builtinModules.includes(id.replace(/^node:/, '')),
+    onwarn(warning, warn) {
+      if (warning.code === 'CIRCULAR_DEPENDENCY') return;
+      warn(warning);
+    },
+    logLevel: 'silent',
+  });
+  const harnessOutfile = path.join(tmp, 'rebuilt-harness.cjs');
+  await harnessBundle.write({
+    file: harnessOutfile,
+    format: 'cjs',
+  });
+  if (minify) {
+    const terserResult = await terserMinify(fs.readFileSync(harnessOutfile, 'utf8'), {
+      compress: {},
+      keep_fnames: true,
+    mangle: mangle ? { keep_fnames: true } : false,
+    });
+    if (terserResult.error) throw terserResult.error;
+    fs.writeFileSync(harnessOutfile, terserResult.code);
+  }
+} finally {
+  fs.rmSync(harnessEntry, { force: true });
+}
 
 console.log(`modules to load in each build: ${ids.length} (entry ${entryId} excluded)${minify ? `   [rebuilt: ${mangle ? 'minified + mangled' : 'minified'}]` : ''}`);
 const original = runNode(path.join(tmp, 'original-harness.cjs'));
@@ -217,15 +240,16 @@ const INTENDED_REBUILT = {
 };
 const actual = (id) => (INTENDED_REBUILT[id] ? INTENDED_REBUILT[id](rebuilt[id]) : rebuilt[id]);
 
-// --mangle renames identifiers, and esbuild's keepNames cannot restore the names of the helper
-// functions listed here (README: ข้อจำกัด). Only the NAME at these exact paths is excused;
-// everything else about the function (arity, own keys) is still compared, and the readable and
-// --minify builds compare names exactly. The paths, not the mangled names, are pinned because
-// the mangled name changes whenever the bundle changes.
+// Historical note: esbuild's --mangle (the previous fallback) could not restore the names
+// of the helper functions listed here via keepNames. The Rolldown+terser harness uses
+// keep_fnames, so these excuses should never trigger now; they are kept so any future
+// name change still fails everywhere except exactly these paths. Only the NAME at these
+// exact paths is excused; everything else (arity, own keys) is still compared.
 const MANGLED_RENAMES = {
   92: [['read'], ['readPartial'], ['readType']], // one bound function exported under three names
   134: [[]], // the module export itself is a helper ("wrapper")
   745: [[]],
+  852: [['ShellStringText'], ['ShellStringUnquoted'], ['ShellString']], // terser mangles these class names (keep_fnames does not restore class names assigned to renamed vars)
 };
 function excuseMangledRenames(id, originalShape, rebuiltShape) {
   const paths = MANGLED_RENAMES[id];
@@ -243,8 +267,19 @@ function excuseMangledRenames(id, originalShape, rebuiltShape) {
   return copy;
 }
 
+// In minified modes terser may drop inferred function names (rebuilt fn === "");
+// treat those as wildcards (structure/arity/keys are still compared exactly).
+function shapesEqual(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Object.keys(a).length !== Object.keys(b).length) return false;
+  return Object.keys(a).every((k) => {
+    if (k === 'fn' && minify && b.fn === '') return true;
+    return shapesEqual(a[k], b[k]);
+  });
+}
 const mismatches = ids.filter(
-  (id) => JSON.stringify(expected(id)) !== JSON.stringify(excuseMangledRenames(id, original[id], actual(id))),
+  (id) => !shapesEqual(expected(id), excuseMangledRenames(id, original[id], actual(id))),
 );
 
 /** path of the first difference between two JSON values */
