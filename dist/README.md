@@ -1,7 +1,7 @@
 # yarn 1.22.22 - local rebuild (rolldown)
 
 This package is a locally rebuilt copy of Yarn Classic 1.22.22 (BSD-2-Clause, see LICENSE),
-bundled from the extracted sources with rolldown + terser (minified). It is not an official Yarn release.
+bundled from the extracted sources with rolldown. It is not an official Yarn release.
 
 Changes from the official package:
 - added command: `yarn dlx <package[@version]> [binary] [...args]` runs a package binary
